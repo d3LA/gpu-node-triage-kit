@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gpu-node-triage-kit"
-version = "0.1.0"
+version = "0.2.0"
 description = "Hands-on GPU node triage toolkit for AI infrastructure operations."
 readme = "README.md"
 requires-python = ">=3.10"

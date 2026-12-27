@@ -1,0 +1,284 @@
+"""Classify power and thermal throttling from 1-minute GPU telemetry."""
+
+from __future__ import annotations
+
+from gpu_triage.models import (
+    THROTTLE_RANK,
+    ClassifiedSample,
+    IncidentWindow,
+    TelemetryRow,
+    ThrottleClass,
+    ThrottleReport,
+)
+
+DEFAULT_SLOWDOWN_TEMP_C = 85
+DEFAULT_BASELINE_CLOCK_MHZ = 1980
+CLOCK_DROP_RATIO = 0.95
+POWER_HUG_RATIO = 0.95
+POWER_DROP_RATIO = 0.85
+HW_POWER_BRAKE_BIT = 0x80
+THERMAL_SLOWDOWN_MASK = 0x60
+SW_POWER_CAP_BIT = 0x04
+
+HW_POWER_BRAKE_STEPS = {
+    "summary": (
+        "HW_POWER_BRAKE is an emergency PSU/PDB/CPLD PWR_BRK# event "
+        "(<100 us hardware signal). Do not treat this as a thermal RMA."
+    ),
+    "actions": [
+        "Check PSU redundancy and that every PSU in the shelf is online.",
+        "Inspect PDB rails and Bianca supply voltage for droop during the brake window.",
+        "Pull BMC SEL for OCP, rail droop, and PWR_BRK# assertions around the incident timestamps.",
+        "Capture `nvidia-smi -q -d PERFORMANCE,POWER` and the raw throttle bitmask before reseating PSUs.",
+    ],
+}
+
+THERMAL_SLOWDOWN_STEPS = {
+    "summary": (
+        "THERMAL_SLOWDOWN is a cooling or airflow clamp. Do not RMA the GPU "
+        "until air-cooled or liquid-cooled checks fail."
+    ),
+    "air_cooled_h100_h200": [
+        "Do not RMA the GPU for thermal slowdown alone.",
+        "Check `ipmitool sdr type Fan` for failed or slow fans on this node.",
+        "Verify intake airflow, blanking panels, and rack containment.",
+        "Inspect TIM and heatsink seating on the affected H100/H200.",
+    ],
+    "liquid_cooled_gb200_gb300": [
+        "Do not RMA the GPU for thermal slowdown alone.",
+        "Check coolant inlet/outlet delta-T against the CDU baseline.",
+        "Read cold-plate sensors for the affected GPU.",
+        "Verify quick-disconnect seating and CDU flow on the loop.",
+    ],
+}
+
+SW_POWER_CAP_STEPS = {
+    "summary": (
+        "SW_POWER_CAP is a software or rack power-cap clamp, not a GPU thermal failure."
+    ),
+    "actions": [
+        "Check Fleet Power Manager and Redfish PowerLimit logs for a rack or job cap.",
+        "Inspect the Slurm job power profile and any `nvidia-smi -pl` change on this node.",
+        "Confirm PSU/PDB shelf policy and that the cap is intentional for this SKU.",
+        "Compare the reduced power limit against peer nodes in the same rack.",
+    ],
+}
+
+HEALTHY_STEPS = {
+    "summary": "No active power or thermal throttling in this telemetry window.",
+    "actions": ["Keep the node in service and retain this CSV as the healthy baseline."],
+}
+
+
+def clock_slowdown_pct(min_clock_mhz: int, baseline_clock_mhz: int) -> float:
+    if baseline_clock_mhz <= 0:
+        return 0.0
+    drop = (baseline_clock_mhz - min_clock_mhz) / baseline_clock_mhz * 100.0
+    return round(max(0.0, drop), 2)
+
+
+def _clock_dropped(row: TelemetryRow, baseline_clock_mhz: int) -> bool:
+    return row.clocks_sm_mhz < CLOCK_DROP_RATIO * baseline_clock_mhz
+
+
+def classify_sample(
+    row: TelemetryRow,
+    *,
+    slowdown_temp_c: int = DEFAULT_SLOWDOWN_TEMP_C,
+    baseline_clock_mhz: int = DEFAULT_BASELINE_CLOCK_MHZ,
+    series_peak_power_limit_w: float | None = None,
+) -> ClassifiedSample:
+    reasons: list[str] = []
+    mask = row.throttle_mask
+    classification = ThrottleClass.HEALTHY
+
+    if mask & HW_POWER_BRAKE_BIT:
+        classification = ThrottleClass.HW_POWER_BRAKE
+        reasons.append(
+            f"HW_Power_Brake asserted (mask 0x{mask:x}); emergency PWR_BRK# path"
+        )
+    elif mask & THERMAL_SLOWDOWN_MASK:
+        classification = ThrottleClass.THERMAL_SLOWDOWN
+        if mask & 0x20:
+            reasons.append("SW_Thermal_Slowdown active")
+        if mask & 0x40:
+            reasons.append("HW_Thermal_Slowdown active")
+        reasons.append(f"throttle reasons {row.clocks_throttle_reasons_active}")
+    elif (
+        row.temperature_gpu_c >= slowdown_temp_c
+        and _clock_dropped(row, baseline_clock_mhz)
+        and row.power_limit_w > 0
+        and row.power_draw_w < POWER_DROP_RATIO * row.power_limit_w
+    ):
+        classification = ThrottleClass.THERMAL_SLOWDOWN
+        reasons.append(
+            f"GPU temp {row.temperature_gpu_c:.0f} C >= slowdown temp {slowdown_temp_c} C"
+        )
+        reasons.append(
+            f"SM clock {row.clocks_sm_mhz} MHz dropped from baseline {baseline_clock_mhz} MHz"
+        )
+        reasons.append(
+            f"Power draw {row.power_draw_w:.1f} W is well below the "
+            f"{row.power_limit_w:.1f} W limit"
+        )
+    elif mask & SW_POWER_CAP_BIT:
+        classification = ThrottleClass.SW_POWER_CAP
+        reasons.append(
+            f"SW_Power_Cap asserted (mask 0x{mask:x}); software/rack power cap"
+        )
+    elif (
+        row.temperature_gpu_c < slowdown_temp_c
+        and row.power_limit_w > 0
+        and row.power_draw_w >= POWER_HUG_RATIO * row.power_limit_w
+        and _clock_dropped(row, baseline_clock_mhz)
+        and (
+            series_peak_power_limit_w is None
+            or row.power_limit_w < series_peak_power_limit_w
+        )
+    ):
+        classification = ThrottleClass.SW_POWER_CAP
+        reasons.append(
+            f"Cool GPU {row.temperature_gpu_c:.0f} C hugging "
+            f"{row.power_draw_w:.1f} W / {row.power_limit_w:.1f} W "
+            f"(>= {int(POWER_HUG_RATIO * 100)}% of a reduced power limit)"
+        )
+        reasons.append(
+            f"SM clock {row.clocks_sm_mhz} MHz dropped from baseline {baseline_clock_mhz} MHz"
+        )
+
+    if classification == ThrottleClass.HEALTHY:
+        reasons.append("No active power or thermal throttling")
+
+    return ClassifiedSample(row=row, classification=classification, reasons=reasons)
+
+
+def classify_samples(
+    rows: list[TelemetryRow],
+    *,
+    slowdown_temp_c: int = DEFAULT_SLOWDOWN_TEMP_C,
+    baseline_clock_mhz: int = DEFAULT_BASELINE_CLOCK_MHZ,
+) -> list[ClassifiedSample]:
+    peak_limit = max((row.power_limit_w for row in rows), default=None)
+    return [
+        classify_sample(
+            row,
+            slowdown_temp_c=slowdown_temp_c,
+            baseline_clock_mhz=baseline_clock_mhz,
+            series_peak_power_limit_w=peak_limit,
+        )
+        for row in rows
+    ]
+
+
+def group_incident_windows(
+    samples: list[ClassifiedSample],
+    *,
+    baseline_clock_mhz: int = DEFAULT_BASELINE_CLOCK_MHZ,
+) -> list[IncidentWindow]:
+    windows: list[IncidentWindow] = []
+    current: list[ClassifiedSample] = []
+
+    def flush() -> None:
+        if not current:
+            return
+        first = current[0]
+        last = current[-1]
+        peak_temp = max(sample.row.temperature_gpu_c for sample in current)
+        min_clock = min(sample.row.clocks_sm_mhz for sample in current)
+        reasons: list[str] = []
+        for sample in current:
+            for reason in sample.reasons:
+                if reason not in reasons:
+                    reasons.append(reason)
+        windows.append(
+            IncidentWindow(
+                classification=first.classification,
+                start_minute=first.row.minute,
+                end_minute=last.row.minute,
+                start_timestamp=first.row.timestamp,
+                end_timestamp=last.row.timestamp,
+                duration_minutes=last.row.minute - first.row.minute + 1,
+                peak_temp_c=peak_temp,
+                min_sm_clock_mhz=min_clock,
+                min_power_draw_w=min(sample.row.power_draw_w for sample in current),
+                max_power_draw_w=max(sample.row.power_draw_w for sample in current),
+                power_limit_w=current[-1].row.power_limit_w,
+                straggler_slowdown_pct=clock_slowdown_pct(min_clock, baseline_clock_mhz),
+                reasons=reasons,
+            )
+        )
+        current.clear()
+
+    previous_minute: int | None = None
+    previous_class: ThrottleClass | None = None
+    for sample in samples:
+        if sample.classification == ThrottleClass.HEALTHY:
+            flush()
+            previous_minute = sample.row.minute
+            previous_class = sample.classification
+            continue
+        contiguous = (
+            current
+            and previous_class == sample.classification
+            and previous_minute is not None
+            and sample.row.minute == previous_minute + 1
+        )
+        if current and not contiguous:
+            flush()
+        current.append(sample)
+        previous_minute = sample.row.minute
+        previous_class = sample.classification
+    flush()
+    return windows
+
+
+def _triage_steps_for(windows: list[IncidentWindow]) -> dict[str, object]:
+    present = {window.classification for window in windows}
+    steps: dict[str, object] = {}
+    if ThrottleClass.HW_POWER_BRAKE in present:
+        steps[ThrottleClass.HW_POWER_BRAKE.value] = HW_POWER_BRAKE_STEPS
+    if ThrottleClass.THERMAL_SLOWDOWN in present:
+        steps[ThrottleClass.THERMAL_SLOWDOWN.value] = THERMAL_SLOWDOWN_STEPS
+    if ThrottleClass.SW_POWER_CAP in present:
+        steps[ThrottleClass.SW_POWER_CAP.value] = SW_POWER_CAP_STEPS
+    if not steps:
+        steps[ThrottleClass.HEALTHY.value] = HEALTHY_STEPS
+    return steps
+
+
+def build_throttle_report(
+    rows: list[TelemetryRow],
+    *,
+    slowdown_temp_c: int = DEFAULT_SLOWDOWN_TEMP_C,
+    baseline_clock_mhz: int = DEFAULT_BASELINE_CLOCK_MHZ,
+) -> ThrottleReport:
+    samples = classify_samples(
+        rows,
+        slowdown_temp_c=slowdown_temp_c,
+        baseline_clock_mhz=baseline_clock_mhz,
+    )
+    windows = group_incident_windows(samples, baseline_clock_mhz=baseline_clock_mhz)
+    counts = {item.value: 0 for item in ThrottleClass}
+    worst = ThrottleClass.HEALTHY
+    for sample in samples:
+        counts[sample.classification.value] += 1
+        if THROTTLE_RANK[sample.classification] > THROTTLE_RANK[worst]:
+            worst = sample.classification
+
+    peak_temp = max(row.temperature_gpu_c for row in rows)
+    min_clock = min(row.clocks_sm_mhz for row in rows)
+    verdict = "HEALTHY" if worst == ThrottleClass.HEALTHY else "INCIDENT"
+    return ThrottleReport(
+        verdict=verdict,
+        sample_count=len(rows),
+        peak_temp_c=peak_temp,
+        min_sm_clock_mhz=min_clock,
+        baseline_clock_mhz=baseline_clock_mhz,
+        slowdown_temp_c=slowdown_temp_c,
+        straggler_slowdown_pct=clock_slowdown_pct(min_clock, baseline_clock_mhz),
+        worst_classification=worst,
+        samples=samples,
+        incident_windows=windows,
+        triage_steps=_triage_steps_for(windows),
+        summary_counts=counts,
+    )

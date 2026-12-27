@@ -2,7 +2,7 @@
 
 Hands-on triage toolkit for AI infrastructure operations: GPU cluster reliability, rack-scale NVIDIA platforms, and forward-deployed hardware work across H100/H200, GB200/GB300/VR200 NVL systems, and adjacent accelerators.
 
-The kit turns raw `nvidia-smi` dumps into an on-call decision: keep the node, watch it, or drain it with a ready-to-run Slurm command. Module 01 covers an 8-GPU H100 SXM node. Later modules extend the same parsers and report format to fabric, cooling, and rack-scale domains.
+The kit turns raw `nvidia-smi` dumps into an on-call decision: keep the node, watch it, or drain it with a ready-to-run Slurm command. Module 01 covers an 8-GPU H100 SXM node. Module 02 classifies 1-minute power and thermal throttle telemetry. Later modules extend the same parsers and report format to fabric, cooling, and rack-scale domains.
 
 ## Architecture
 
@@ -15,8 +15,12 @@ src/gpu_triage/
   topology.py              NV# mesh + 1:1 PIX GPU-to-NIC rail checks
   engine.py                node verdict + Slurm drain command
   report.py                bridge-call text and --json
+  throttle_parser.py       1-minute nvidia-smi CSV telemetry parser
+  throttle.py              HEALTHY | SW_POWER_CAP | THERMAL_SLOWDOWN | HW_POWER_BRAKE
+  throttle_report.py       throttle text and --json
   cli.py                   gpu-triage entry point
-modules/01_h100_node_triage/   operator notes for the Day 1 faults
+modules/01_h100_node_triage/         operator notes for the Day 1 faults
+modules/02_power_thermal_throttling/ operator notes for Day 2 throttle windows
 tests/                     pytest coverage for parsers, classification, CLI
 ```
 
@@ -26,8 +30,8 @@ Runtime is Python 3.10+ with zero third-party dependencies. `pytest` is the only
 
 | Module | Scope | Status |
 | --- | --- | --- |
-| 01 | 8-GPU H100 thermal / ECC / row-remap and PIX rail-aligned topology | **this release** |
-| 02 | Xid + dmesg correlation against the same node verdict | planned |
+| 01 | 8-GPU H100 thermal / ECC / row-remap and PIX rail-aligned topology | shipped |
+| 02 | Power and thermal throttling diagnostics from 1-minute CSV telemetry | **this release** |
 | 03 | `nvidia-smi dmon` and DCGM field watches for thermal soak | planned |
 | 04 | InfiniBand link health and NCCL all-reduce regression | planned |
 | 05 | GB200/GB300/VR200 NVL domain, IMEX, and NVLink SHARP | planned |
@@ -97,6 +101,68 @@ TOPOLOGY  PASS  nvlink_ok=true  rail_aligned=true
 ACTION  drain this node before the next job lands
 scontrol update NodeName=gpu-h100-r04u12 State=drain Reason="gpu-triage FAIL: GPU3 DRAIN_THERMAL; GPU5 DRAIN_RMA"
 ```
+
+## Module 02 — `gpu-triage throttle`
+
+Classify 1-minute GPU telemetry as `HEALTHY`, `SW_POWER_CAP`, `THERMAL_SLOWDOWN`, or `HW_POWER_BRAKE`, then group contiguous incident windows.
+
+```bash
+gpu-triage throttle fixtures/day2_throttle/gpu_telemetry_60m.csv
+gpu-triage throttle fixtures/day2_throttle/gpu_telemetry_60m.csv --json
+gpu-triage throttle fixtures/day2_throttle/hw_power_brake.csv \
+  --slowdown-temp 85 --baseline-clock 1980
+```
+
+`--json` prints the same report for automation. Exit code `0` is HEALTHY, `1` is INCIDENT, `2` is a parse or usage error. Operator notes live in [modules/02_power_thermal_throttling/README.md](modules/02_power_thermal_throttling/README.md).
+
+### Sample output
+
+Day 2 60-minute CSV with a thermal slowdown window and a later rack power-cap window:
+
+```
+THROTTLE  INCIDENT  worst=THERMAL_SLOWDOWN  samples=60
+peak_temp=88 C  min_sm_clock=1395 MHz  baseline_clock=1980 MHz  slowdown_temp=85 C
+straggler_slowdown=29.55%  HEALTHY=35  SW_POWER_CAP=10  THERMAL_SLOWDOWN=15  HW_POWER_BRAKE=0
+
+INCIDENT WINDOWS
+  min 20-34  THERMAL_SLOWDOWN  peak=88 C  min_clock=1395 MHz  slowdown=29.55%
+    - SW_Thermal_Slowdown active
+    - HW_Thermal_Slowdown active
+    - throttle reasons SW_Thermal_Slowdown|HW_Thermal_Slowdown (0x0000000000000060)
+  min 45-54  SW_POWER_CAP  peak=55 C  min_clock=1605 MHz  slowdown=18.94%
+    - SW_Power_Cap asserted (mask 0x4); software/rack power cap
+
+TRIAGE
+  THERMAL_SLOWDOWN
+    THERMAL_SLOWDOWN is a cooling or airflow clamp. Do not RMA the GPU until air-cooled or liquid-cooled checks fail.
+    Air-cooled H100/H200:
+      * Do not RMA the GPU for thermal slowdown alone.
+      * Check `ipmitool sdr type Fan` for failed or slow fans on this node.
+      * Verify intake airflow, blanking panels, and rack containment.
+      * Inspect TIM and heatsink seating on the affected H100/H200.
+    Liquid-cooled GB200/GB300:
+      * Do not RMA the GPU for thermal slowdown alone.
+      * Check coolant inlet/outlet delta-T against the CDU baseline.
+      * Read cold-plate sensors for the affected GPU.
+      * Verify quick-disconnect seating and CDU flow on the loop.
+  SW_POWER_CAP
+    SW_POWER_CAP is a software or rack power-cap clamp, not a GPU thermal failure.
+      * Check Fleet Power Manager and Redfish PowerLimit logs for a rack or job cap.
+      * Inspect the Slurm job power profile and any `nvidia-smi -pl` change on this node.
+      * Confirm PSU/PDB shelf policy and that the cap is intentional for this SKU.
+      * Compare the reduced power limit against peer nodes in the same rack.
+
+ACTION  do not RMA the GPU; run the air-cooled or liquid-cooled checks above
+```
+
+### Thermal slowdown vs SW power cap vs HW power brake
+
+| Class | Signature | Typical telemetry | Do this |
+| --- | --- | --- | --- |
+| `THERMAL_SLOWDOWN` | Mask `0x60` / `Thermal_Slowdown`, or temp >= slowdown with falling clocks and power well below the limit | 88 C, 488 W / 700 W, 1395 MHz | Do not RMA the GPU. Air-cooled H100/H200: fans, intake, TIM/heatsink. Liquid-cooled GB200/GB300: delta-T, cold plate, QD, CDU flow |
+| `SW_POWER_CAP` | Mask `0x04` / `SW_Power_Cap`, or a cool GPU hugging >=95% of a reduced limit with reduced SM clock | 55 C, 498 W / 500 W, 1605 MHz | Fleet Power Manager / Redfish `PowerLimit`, Slurm `nvidia-smi -pl`, PSU/PDB shelf policy |
+| `HW_POWER_BRAKE` | Mask `0x80` / `HW_Power_Brake` | Clocks collapse while `PWR_BRK#` is asserted | PSU redundancy, PDB / Bianca rails, BMC SEL for OCP or rail droop |
+| `HEALTHY` | No active throttle bits or heuristic match | ~61 C, ~670 W / 700 W, 1980 MHz | Keep |
 
 ## Tests
 
