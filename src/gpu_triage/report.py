@@ -1,0 +1,109 @@
+"""Human bridge-call and JSON renderers for triage reports."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from gpu_triage.models import GpuStatus, TriageReport
+
+
+def report_to_dict(report: TriageReport) -> dict[str, Any]:
+    return {
+        "node": report.node,
+        "verdict": report.verdict.value,
+        "summary_counts": report.summary_counts,
+        "gpus": [
+            {
+                "index": gpu.index,
+                "bus_id": gpu.bus_id,
+                "status": gpu.status.value,
+                "reasons": gpu.reasons,
+                "floor_guidance": gpu.floor_guidance,
+                "escalation_guidance": gpu.escalation_guidance,
+                "metrics": gpu.metrics,
+            }
+            for gpu in report.gpus
+        ],
+        "topology": {
+            "status": report.topology.status,
+            "nvlink_ok": report.topology.nvlink_ok,
+            "rail_aligned": report.topology.rail_aligned,
+            "findings": [
+                {
+                    "code": finding.code,
+                    "severity": finding.severity
+                    if isinstance(finding.severity, str)
+                    else finding.severity.value,
+                    "message": finding.message,
+                    "gpu_index": finding.gpu_index,
+                    "bus_id": finding.bus_id,
+                }
+                for finding in report.topology.findings
+            ],
+            "rail_map": report.topology.rail_map,
+        },
+        "drain_command": report.drain_command,
+    }
+
+
+def render_json(report: TriageReport) -> str:
+    return json.dumps(report_to_dict(report), indent=2, sort_keys=False) + "\n"
+
+
+def render_human(report: TriageReport) -> str:
+    lines: list[str] = []
+    counts = report.summary_counts
+    lines.append(f"NODE {report.node}    TRIAGE {report.verdict.value}")
+    lines.append(
+        "GPUs  "
+        f"HEALTHY={counts.get('HEALTHY', 0)}  "
+        f"WARN={counts.get('WARN', 0)}  "
+        f"DRAIN_THERMAL={counts.get('DRAIN_THERMAL', 0)}  "
+        f"DRAIN_RMA={counts.get('DRAIN_RMA', 0)}"
+    )
+    lines.append("")
+    lines.append("GPU HEALTH")
+    for gpu in report.gpus:
+        flag = "" if gpu.status == GpuStatus.HEALTHY else "  <<<"
+        lines.append(f"  GPU {gpu.index}  {gpu.bus_id}  {gpu.status.value}{flag}")
+        metrics = gpu.metrics
+        temp = metrics.get("gpu_temp_c")
+        mem = metrics.get("memory_temp_c")
+        pwr = metrics.get("power_draw_w")
+        cap = metrics.get("power_limit_w")
+        pwr_s = f"{pwr:.2f} W / {cap:.2f} W" if pwr is not None and cap is not None else "n/a"
+        lines.append(f"    temp={temp} C  hbm={mem} C  power={pwr_s}")
+        for reason in gpu.reasons:
+            lines.append(f"    - {reason}")
+        if gpu.status != GpuStatus.HEALTHY:
+            lines.append("    Floor:")
+            for item in gpu.floor_guidance:
+                lines.append(f"      * {item}")
+            lines.append("    Escalate:")
+            for item in gpu.escalation_guidance:
+                lines.append(f"      * {item}")
+    lines.append("")
+    lines.append(
+        f"TOPOLOGY  {report.topology.status}  "
+        f"nvlink_ok={str(report.topology.nvlink_ok).lower()}  "
+        f"rail_aligned={str(report.topology.rail_aligned).lower()}"
+    )
+    for finding in report.topology.findings:
+        lines.append(f"  - [{finding.code}] {finding.message}")
+    lines.append("  Rail map (GPU -> expected NIC, link):")
+    for rail in report.topology.rail_map:
+        lines.append(
+            f"    {rail['gpu']} -> {rail['expected_nic']}  {rail['expected_link']}"
+            + (f"  NUMA {rail['numa']}" if rail.get("numa") is not None else "")
+        )
+    lines.append("")
+    if report.drain_command:
+        lines.append("ACTION  drain this node before the next job lands")
+        lines.append(report.drain_command)
+    elif report.verdict.value == "WARN":
+        lines.append("ACTION  keep the node in service, open a watch ticket, re-triage after the job")
+    else:
+        lines.append("ACTION  node passed thermal/ECC and rail-alignment checks")
+    lines.append("")
+    return "\n".join(lines)

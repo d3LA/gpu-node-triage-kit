@@ -1,0 +1,182 @@
+==============NVSMI LOG==============
+
+Timestamp                                 : Wed Dec 23 17:05:00 2026
+Driver Version                            : 550.90.07
+CUDA Version                              : 12.4
+Attached GPUs                             : 8
+
+GPU 00000000:1B:00.0 (GPU 0 - Healthy Baseline)
+    Temperature
+        GPU Current Temp                  : 60 C
+        GPU Shutdown Temp                 : 90 C
+        GPU Slowdown Temp                 : 85 C
+        GPU Max Operating Temp            : 83 C
+        GPU Memory Current Temp           : 66 C
+    GPU Power Readings
+        Power Draw                        : 664.12 W
+        Current Power Limit               : 700.00 W
+    Clocks Event Reasons
+        SW Thermal Slowdown               : Not Active
+        HW Thermal Slowdown               : Not Active
+        SW Power Cap                      : Not Active
+    ECC Errors
+        Volatile  DRAM Correctable        : 0
+        Volatile  DRAM Uncorrectable      : 0
+        Aggregate DRAM Uncorrectable      : 0
+    Remapped Rows
+        Uncorrectable Error               : 0
+        Remapping Failure Occurred        : No
+
+GPU 00000000:3D:00.0
+    Temperature
+        GPU Current Temp                  : 61 C
+        GPU Shutdown Temp                 : 90 C
+        GPU Slowdown Temp                 : 85 C
+        GPU Max Operating Temp            : 83 C
+        GPU Memory Current Temp           : 67 C
+    GPU Power Readings
+        Power Draw                        : 668.40 W
+        Current Power Limit               : 700.00 W
+    Clocks Event Reasons
+        SW Thermal Slowdown               : Not Active
+        HW Thermal Slowdown               : Not Active
+        SW Power Cap                      : Not Active
+    ECC Errors
+        Volatile  DRAM Correctable        : 0
+        Volatile  DRAM Uncorrectable      : 0
+        Aggregate DRAM Uncorrectable      : 0
+    Remapped Rows
+        Uncorrectable Error               : 0
+        Remapping Failure Occurred        : No
+
+GPU 00000000:4F:00.0
+    Temperature
+        GPU Current Temp                  : 59 C
+        GPU Shutdown Temp                 : 90 C
+        GPU Slowdown Temp                 : 85 C
+        GPU Max Operating Temp            : 83 C
+        GPU Memory Current Temp           : 65 C
+    GPU Power Readings
+        Power Draw                        : 659.18 W
+        Current Power Limit               : 700.00 W
+    Clocks Event Reasons
+        SW Thermal Slowdown               : Not Active
+        HW Thermal Slowdown               : Not Active
+        SW Power Cap                      : Not Active
+    ECC Errors
+        Volatile  DRAM Correctable        : 0
+        Volatile  DRAM Uncorrectable      : 0
+        Aggregate DRAM Uncorrectable      : 0
+    Remapped Rows
+        Uncorrectable Error               : 0
+        Remapping Failure Occurred        : No
+
+GPU 00000000:61:00.0 (GPU 3 - Thermal Slowdown)
+    Temperature
+        GPU Current Temp                  : 86 C
+        GPU Shutdown Temp                 : 90 C
+        GPU Slowdown Temp                 : 85 C
+        GPU Max Operating Temp            : 83 C
+        GPU Memory Current Temp           : 94 C
+    GPU Power Readings
+        Power Draw                        : 492.40 W
+        Current Power Limit               : 700.00 W
+    Clocks Event Reasons
+        SW Thermal Slowdown               : Active
+        HW Thermal Slowdown               : Active
+        SW Power Cap                      : Not Active
+    ECC Errors
+        Volatile  DRAM Correctable        : 0
+        Volatile  DRAM Uncorrectable      : 0
+        Aggregate DRAM Uncorrectable      : 0
+    Remapped Rows
+        Uncorrectable Error               : 0
+        Remapping Failure Occurred        : No
+
+GPU 00000000:9C:00.0
+    Temperature
+        GPU Current Temp                  : 62 C
+        GPU Shutdown Temp                 : 90 C
+        GPU Slowdown Temp                 : 85 C
+        GPU Max Operating Temp            : 83 C
+        GPU Memory Current Temp           : 68 C
+    GPU Power Readings
+        Power Draw                        : 671.05 W
+        Current Power Limit               : 700.00 W
+    Clocks Event Reasons
+        SW Thermal Slowdown               : Not Active
+        HW Thermal Slowdown               : Not Active
+        SW Power Cap                      : Not Active
+    ECC Errors
+        Volatile  DRAM Correctable        : 0
+        Volatile  DRAM Uncorrectable      : 0
+        Aggregate DRAM Uncorrectable      : 0
+    Remapped Rows
+        Uncorrectable Error               : 0
+        Remapping Failure Occurred        : No
+
+GPU 00000000:B2:00.0 (GPU 5 - Uncorrectable ECC + Remap Failure)
+    Temperature
+        GPU Current Temp                  : 61 C
+        GPU Shutdown Temp                 : 90 C
+        GPU Slowdown Temp                 : 85 C
+        GPU Max Operating Temp            : 83 C
+        GPU Memory Current Temp           : 68 C
+    GPU Power Readings
+        Power Draw                        : 658.05 W
+        Current Power Limit               : 700.00 W
+    Clocks Event Reasons
+        SW Thermal Slowdown               : Not Active
+        HW Thermal Slowdown               : Not Active
+        SW Power Cap                      : Not Active
+    ECC Errors
+        Volatile  DRAM Correctable        : 47
+        Volatile  DRAM Uncorrectable      : 3
+        Aggregate DRAM Uncorrectable      : 12
+    Remapped Rows
+        Uncorrectable Error               : 2
+        Remapping Failure Occurred        : Yes
+
+GPU 00000000:C8:00.0
+    Temperature
+        GPU Current Temp                  : 60 C
+        GPU Shutdown Temp                 : 90 C
+        GPU Slowdown Temp                 : 85 C
+        GPU Max Operating Temp            : 83 C
+        GPU Memory Current Temp           : 66 C
+    GPU Power Readings
+        Power Draw                        : 662.77 W
+        Current Power Limit               : 700.00 W
+    Clocks Event Reasons
+        SW Thermal Slowdown               : Not Active
+        HW Thermal Slowdown               : Not Active
+        SW Power Cap                      : Not Active
+    ECC Errors
+        Volatile  DRAM Correctable        : 0
+        Volatile  DRAM Uncorrectable      : 0
+        Aggregate DRAM Uncorrectable      : 0
+    Remapped Rows
+        Uncorrectable Error               : 0
+        Remapping Failure Occurred        : No
+
+GPU 00000000:DC:00.0
+    Temperature
+        GPU Current Temp                  : 63 C
+        GPU Shutdown Temp                 : 90 C
+        GPU Slowdown Temp                 : 85 C
+        GPU Max Operating Temp            : 83 C
+        GPU Memory Current Temp           : 69 C
+    GPU Power Readings
+        Power Draw                        : 670.22 W
+        Current Power Limit               : 700.00 W
+    Clocks Event Reasons
+        SW Thermal Slowdown               : Not Active
+        HW Thermal Slowdown               : Not Active
+        SW Power Cap                      : Not Active
+    ECC Errors
+        Volatile  DRAM Correctable        : 0
+        Volatile  DRAM Uncorrectable      : 0
+        Aggregate DRAM Uncorrectable      : 0
+    Remapped Rows
+        Uncorrectable Error               : 0
+        Remapping Failure Occurred        : No
