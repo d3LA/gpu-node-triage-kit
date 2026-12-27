@@ -100,3 +100,72 @@ class TriageReport:
     topology: TopologyTriage
     drain_command: str | None
     summary_counts: dict[str, int]
+
+
+class ThrottleClass(str, Enum):
+    HEALTHY = "HEALTHY"
+    SW_POWER_CAP = "SW_POWER_CAP"
+    THERMAL_SLOWDOWN = "THERMAL_SLOWDOWN"
+    HW_POWER_BRAKE = "HW_POWER_BRAKE"
+
+
+THROTTLE_RANK = {
+    ThrottleClass.HEALTHY: 0,
+    ThrottleClass.SW_POWER_CAP: 1,
+    ThrottleClass.THERMAL_SLOWDOWN: 2,
+    ThrottleClass.HW_POWER_BRAKE: 3,
+}
+
+
+@dataclass
+class TelemetryRow:
+    timestamp: str
+    minute: int
+    temperature_gpu_c: float
+    temperature_mem_c: float | None
+    power_draw_w: float
+    power_limit_w: float
+    clocks_sm_mhz: int
+    clocks_throttle_reasons_active: str
+    throttle_mask: int
+    source_line: int
+
+
+@dataclass
+class ClassifiedSample:
+    row: TelemetryRow
+    classification: ThrottleClass
+    reasons: list[str]
+
+
+@dataclass
+class IncidentWindow:
+    classification: ThrottleClass
+    start_minute: int
+    end_minute: int
+    start_timestamp: str
+    end_timestamp: str
+    duration_minutes: int
+    peak_temp_c: float
+    min_sm_clock_mhz: int
+    min_power_draw_w: float
+    max_power_draw_w: float
+    power_limit_w: float
+    straggler_slowdown_pct: float
+    reasons: list[str]
+
+
+@dataclass
+class ThrottleReport:
+    verdict: str
+    sample_count: int
+    peak_temp_c: float
+    min_sm_clock_mhz: int
+    baseline_clock_mhz: int
+    slowdown_temp_c: int
+    straggler_slowdown_pct: float
+    worst_classification: ThrottleClass
+    samples: list[ClassifiedSample]
+    incident_windows: list[IncidentWindow]
+    triage_steps: dict[str, Any]
+    summary_counts: dict[str, int]

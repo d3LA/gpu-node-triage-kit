@@ -10,6 +10,13 @@ from gpu_triage import __version__
 from gpu_triage.engine import build_report
 from gpu_triage.errors import ParseError
 from gpu_triage.report import render_human, render_json
+from gpu_triage.throttle import (
+    DEFAULT_BASELINE_CLOCK_MHZ,
+    DEFAULT_SLOWDOWN_TEMP_C,
+    build_throttle_report,
+)
+from gpu_triage.throttle_parser import parse_telemetry_csv
+from gpu_triage.throttle_report import render_throttle_human, render_throttle_json
 
 
 def _read(path: str) -> str:
@@ -24,8 +31,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="gpu-triage",
         description=(
-            "Triage an NVIDIA GPU node from nvidia-smi query and topology dumps. "
-            "Classifies thermal slowdown, HBM ECC/RMA, and PIX rail alignment."
+            "Triage an NVIDIA GPU node from nvidia-smi query and topology dumps, "
+            "or classify power/thermal throttling from 1-minute telemetry CSV."
         ),
     )
     parser.add_argument("--version", action="version", version=f"gpu-triage {__version__}")
@@ -50,6 +57,32 @@ def build_parser() -> argparse.ArgumentParser:
         help="Emit machine-readable JSON instead of the bridge-call report",
     )
 
+    throttle = sub.add_parser(
+        "throttle",
+        help="Run Module 02 power and thermal throttling diagnostics",
+    )
+    throttle.add_argument(
+        "csv_path",
+        help="Path to 1-minute nvidia-smi GPU telemetry CSV",
+    )
+    throttle.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON instead of the throttle report",
+    )
+    throttle.add_argument(
+        "--slowdown-temp",
+        type=int,
+        default=DEFAULT_SLOWDOWN_TEMP_C,
+        help="GPU slowdown temperature in C (default: 85)",
+    )
+    throttle.add_argument(
+        "--baseline-clock",
+        type=int,
+        default=DEFAULT_BASELINE_CLOCK_MHZ,
+        help="Expected SM clock in MHz (default: 1980)",
+    )
+
     # Allow `gpu-triage --node ...` without the subcommand for on-call speed.
     parser.add_argument("--node", help=argparse.SUPPRESS)
     parser.add_argument("--query", help=argparse.SUPPRESS)
@@ -58,9 +91,31 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _run_throttle(args: argparse.Namespace) -> int:
+    try:
+        rows = parse_telemetry_csv(_read(args.csv_path))
+        report = build_throttle_report(
+            rows,
+            slowdown_temp_c=args.slowdown_temp,
+            baseline_clock_mhz=args.baseline_clock,
+        )
+    except ParseError as exc:
+        print(f"gpu-triage: {exc}", file=sys.stderr)
+        return 2
+
+    output = render_throttle_json(report) if args.json else render_throttle_human(report)
+    sys.stdout.write(output)
+    if report.verdict == "INCIDENT":
+        return 1
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.command == "throttle":
+        return _run_throttle(args)
 
     node = getattr(args, "node", None)
     query = getattr(args, "query", None)
