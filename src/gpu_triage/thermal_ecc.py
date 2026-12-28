@@ -13,7 +13,7 @@ CORRECTABLE_WARN_THRESHOLD = 1
 AIR_COOLED_THERMAL_FLOOR = [
     "Confirm inlet air temperature, blanking panels, and rack containment on this U-space.",
     "On HGX H100 air-cooled nodes, verify fan-tray RPM and that the GPU/NVSwitch heatsinks are seated.",
-    "Check that the workload is not stuck in a power-virus kernel while the GPU is thermally clamped.",
+    "Check that the workload is not stuck in a power-virus kernel while the GPU is thermally throttled.",
     "Compare GPU temp, HBM temp, and clocks-event reasons against the peer GPUs on the same baseboard.",
 ]
 

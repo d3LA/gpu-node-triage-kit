@@ -1,6 +1,6 @@
 # Module 02 — Power and thermal throttling diagnostics
 
-Day 2 lab: 1-minute `nvidia-smi --query-gpu=...` CSV telemetry from an H100-class node. Module 01 answers "is this GPU sick right now?" Module 02 answers "when did the clocks clamp, and was it heat, a software power cap, or a hardware `PWR_BRK#` brake?"
+Day 2 lab: 1-minute `nvidia-smi --query-gpu=...` CSV telemetry from an H100-class node. Module 01 answers "is this GPU sick right now?" Module 02 answers "when did the clocks drop, and was it heat, a software power cap, or a hardware `PWR_BRK#` brake?"
 
 ## Planted timeline (`fixtures/day2_throttle/gpu_telemetry_60m.csv`)
 
@@ -59,8 +59,8 @@ Dell also says performance drops to around one-fifth, a little worse than the cl
 
 | Class | How it is detected | What it means | First checks |
 | --- | --- | --- | --- |
-| `HW_POWER_BRAKE` | Bit `0x80` or `HW_Power_Brake` in throttle reasons | Emergency PSU/PDB/CPLD `PWR_BRK#` signal that cuts the clocks in hardware | PSU redundancy, PDB rails / Bianca supply voltage, BMC SEL for OCP or rail droop |
-| `THERMAL_SLOWDOWN` | Bit `0x20` or `0x40` / `Thermal_Slowdown`, or GPU temp >= slowdown threshold while SM clock drops and power falls well below the limit | Cooling or airflow clamp | Do not RMA the GPU. Air-cooled H100/H200: `ipmitool sdr type Fan`, intake, TIM/heatsink. Liquid-cooled GB200/GB300: inlet/outlet delta-T, cold-plate sensors, QD seating, CDU flow |
+| `HW_POWER_BRAKE` | Bit `0x80` or `HW_Power_Brake` in throttle reasons | Emergency PSU/PDB/CPLD `PWR_BRK#` signal that cuts the clocks in hardware | PSU redundancy, PDB rails / GPU board supply voltage, BMC SEL for OCP or rail droop |
+| `THERMAL_SLOWDOWN` | Bit `0x20` or `0x40` / `Thermal_Slowdown`, or GPU temp >= slowdown threshold while SM clock drops and power falls well below the limit | Cooling or airflow problem | Do not RMA the GPU. Air-cooled H100/H200: `ipmitool sdr type Fan`, intake, TIM/heatsink. Liquid-cooled GB200/GB300: inlet/outlet delta-T, cold-plate sensors, QD seating, CDU flow |
 | `SW_POWER_CAP` | Bit `0x04` / `SW_Power_Cap`, or a cool GPU hugging >=95% of a reduced power limit with a reduced SM clock | Software or rack power cap | Fleet Power Manager / Redfish `PowerLimit` logs, Slurm job power profile (`nvidia-smi -pl`), PSU/PDB shelf policy |
 | `HW_SLOWDOWN_UNKNOWN` | Bit `0x08` with no `0x20`, `0x40` or `0x80` | The hardware cut the clocks and no bit names the cause. It can be a short power spike or a harmless clock change | Fewer than 3 readings in a row: watch. 3 or more: drain, then BMC SEL, cold boot, re-seat and swap test, one at a time. The threshold is `inferred` |
 | `SLOW_CLOCK_UNKNOWN` | Mask `0x0`, SM clock below half of the baseline and a GPU that is busy or has no load reading | The GPU is slow and no flag explains it | See the decision below |
@@ -72,7 +72,7 @@ Dell also says performance drops to around one-fifth, a little worse than the cl
 slowdown % = (baseline_clock - min_sm_clock) / baseline_clock * 100
 ```
 
-On the 60-minute fixture the thermal window drops 1980 -> 1395 MHz, about **29.55%**. A distributed step waits on the slowest rank, so that clock clamp is the straggler tax.
+On the 60-minute fixture the thermal window drops 1980 -> 1395 MHz, about **29.55%**. A distributed step waits on the slowest rank, so that clock drop is the straggler tax.
 
 The parser also accepts raw `nvidia-smi --query-gpu=timestamp,temperature.gpu,power.draw,power.limit,clocks.sm,clocks_throttle_reasons.active --format=csv` headers, including unit suffixes such as `power.draw [W]`.
 

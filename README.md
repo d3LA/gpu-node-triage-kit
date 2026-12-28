@@ -35,8 +35,8 @@ Runtime is Python 3.10+ with zero third-party dependencies. `pytest` is the only
 | --- | --- | --- |
 | 01 | 8-GPU H100 thermal / ECC / row-remap and PIX rail-aligned topology | shipped |
 | 02 | Power and thermal throttling diagnostics from 1-minute CSV telemetry | **this release** |
-| 03 | `nvidia-smi dmon` and DCGM field watches for thermal soak | planned |
-| 04 | InfiniBand link health and NCCL all-reduce regression | planned |
+| 03 | InfiniBand link health and NCCL all-reduce regression | planned |
+| 04 | `nvidia-smi dmon` and DCGM field watches for thermal soak | planned |
 | 05 | GB200/GB300/VR200 NVL domain, IMEX, and NVLink SHARP | planned |
 | 06 | Liquid cooling: cold-plate seating, QD flow, CDU delta-T, leak rope | planned |
 | 07 | Slurm drain/undrain runbooks and Ansible collection | planned |
@@ -147,7 +147,7 @@ INCIDENT WINDOWS
 
 TRIAGE
   THERMAL_SLOWDOWN
-    THERMAL_SLOWDOWN is a cooling or airflow clamp. Do not RMA the GPU until air-cooled or liquid-cooled checks fail.
+    THERMAL_SLOWDOWN is a throttle state caused by cooling or airflow. Do not RMA the GPU until air-cooled or liquid-cooled checks fail.
     Air-cooled H100/H200:
       * Do not RMA the GPU for thermal slowdown alone.
       * Check `ipmitool sdr type Fan` for failed or slow fans on this node.
@@ -159,7 +159,7 @@ TRIAGE
       * Read cold-plate sensors for the affected GPU.
       * Verify quick-disconnect seating and CDU flow on the loop.
   SW_POWER_CAP
-    SW_POWER_CAP is a software or rack power-cap clamp, not a GPU thermal failure.
+    SW_POWER_CAP is a throttle state from a software or rack power cap, not a GPU thermal failure.
       * Check Fleet Power Manager and Redfish PowerLimit logs for a rack or job cap.
       * Inspect the Slurm job power profile and any `nvidia-smi -pl` change on this node.
       * Confirm PSU/PDB shelf policy and that the cap is intentional for this SKU.
@@ -174,7 +174,7 @@ ACTION  do not RMA the GPU; run the air-cooled or liquid-cooled checks above
 | --- | --- | --- | --- |
 | `THERMAL_SLOWDOWN` | Bit `0x20` or `0x40` / `Thermal_Slowdown`, or temp >= slowdown with falling clocks and power well below the limit | 84 C, 488 W / 700 W, 1395 MHz | Do not RMA the GPU. Air-cooled H100/H200: fans, intake, TIM/heatsink. Liquid-cooled GB200/GB300: delta-T, cold plate, QD, CDU flow |
 | `SW_POWER_CAP` | Mask `0x04` / `SW_Power_Cap`, or a cool GPU hugging >=95% of a reduced limit with reduced SM clock | 55 C, 498 W / 500 W, 1605 MHz | Fleet Power Manager / Redfish `PowerLimit`, Slurm `nvidia-smi -pl`, PSU/PDB shelf policy |
-| `HW_POWER_BRAKE` | Bit `0x80` / `HW_Power_Brake` (mask `0x88` with HW Slowdown) | 62 C, 290 W / 700 W, 495 MHz ([sources](modules/02_power_thermal_throttling/README.md#where-the-power-brake-numbers-come-from)) | PSU redundancy, PDB / Bianca rails, BMC SEL for OCP or rail droop |
+| `HW_POWER_BRAKE` | Bit `0x80` / `HW_Power_Brake` (mask `0x88` with HW Slowdown) | 62 C, 290 W / 700 W, 495 MHz ([sources](modules/02_power_thermal_throttling/README.md#where-the-power-brake-numbers-come-from)) | PSU redundancy, PDB / GPU board rails, BMC SEL for OCP or rail droop |
 | `HW_SLOWDOWN_UNKNOWN` | Bit `0x08` with no `0x20`, `0x40` or `0x80` | Clocks cut by a factor of 2 or more with no cause named | Watch below 3 readings in a row, drain at 3 or more. BMC SEL, cold boot, re-seat, then swap test |
 | `SLOW_CLOCK_UNKNOWN` | Mask `0x0` and a clock below half speed on a GPU that is not idle | 507 of 1980 MHz at 96% load | Watch below 3 busy readings in a row, drain at 3 or more. Check for a locked clock first |
 | `HEALTHY` | No active throttle bits or heuristic match | ~61 C, ~670 W / 700 W, 1980 MHz | Keep |
