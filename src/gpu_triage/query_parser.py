@@ -1,4 +1,4 @@
-"""Parse `nvidia-smi -q -d TEMPERATURE,POWER,ECC` text dumps."""
+"""Parse `nvidia-smi -q -d TEMPERATURE,POWER,ECC,PERFORMANCE,ROW_REMAPPER` text dumps."""
 
 from __future__ import annotations
 
@@ -14,6 +14,15 @@ GPU_HEADER = re.compile(
 KV_LINE = re.compile(r"^(\s*)(.+?)\s*:\s*(.*?)\s*$")
 INT_RE = re.compile(r"[-+]?\d+")
 FLOAT_RE = re.compile(r"[-+]?\d+(?:\.\d+)?")
+
+EVENT_REASON_FIELDS = {
+    "sw power cap": "sw_power_cap",
+    "sw thermal slowdown": "sw_thermal_slowdown",
+    "hw slowdown": "hw_slowdown",
+    "hw thermal slowdown": "hw_thermal_slowdown",
+    "hw power brake": "hw_power_brake",
+    "hw power brake slowdown": "hw_power_brake",
+}
 
 
 def _norm(key: str) -> str:
@@ -106,12 +115,12 @@ def parse_query(text: str) -> list[GpuQueryRecord]:
             current.power_draw_w = _parse_float(value)
         elif nkey in {"current power limit", "power limit"}:
             current.power_limit_w = _parse_float(value)
-        elif nkey == "sw thermal slowdown":
-            current.sw_thermal_slowdown = _parse_active(value)
-        elif nkey == "hw thermal slowdown":
-            current.hw_thermal_slowdown = _parse_active(value)
-        elif nkey == "sw power cap":
-            current.sw_power_cap = _parse_active(value)
+        elif nkey in EVENT_REASON_FIELDS:
+            # The time counters section repeats some of these names with
+            # microsecond values. Those must not overwrite Active or Not Active.
+            active = _parse_active(value)
+            if active is not None:
+                setattr(current, EVENT_REASON_FIELDS[nkey], active)
         elif nkey in {"volatile dram correctable", "volatile dram correctable errors"}:
             current.volatile_dram_correctable = _parse_int(value)
         elif nkey in {"volatile dram uncorrectable", "volatile dram uncorrectable errors"}:

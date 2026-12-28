@@ -42,6 +42,19 @@ RMA_ESCALATION = [
     "Do not clear ECC counters or attempt a field row-remap as a substitute for RMA.",
 ]
 
+HW_SLOWDOWN_FLOOR = [
+    "Take another reading now with `nvidia-smi -q -d PERFORMANCE`. One snapshot cannot show whether the flag clears.",
+    "To count readings in a row, record 1-minute telemetry and run `gpu-triage throttle` on it.",
+]
+
+HW_POWER_BRAKE_FLOOR = [
+    "Check PSU redundancy, the PDB and the BMC SEL for a power event at the time of the snapshot.",
+]
+
+HW_SLOWDOWN_ESCALATION = [
+    "Use the next reading to back the decision to keep watching or drain the node.",
+]
+
 WARN_FLOOR = [
     "Watch the GPU across the next job; correctable ECC and near-limit thermals often precede a drain event.",
     "Confirm the power limit is the site default and that SW Power Cap is expected for this SKU.",
@@ -82,6 +95,8 @@ def classify_gpu(record: GpuQueryRecord) -> GpuTriage:
 
     sw_thermal = bool(record.sw_thermal_slowdown)
     hw_thermal = bool(record.hw_thermal_slowdown)
+    hw_power_brake = bool(record.hw_power_brake)
+    hw_unknown = bool(record.hw_slowdown) and not (hw_power_brake or hw_thermal or sw_thermal)
     gpu_temp = record.gpu_temp_c
     mem_temp = record.memory_temp_c
     slowdown = record.slowdown_temp_c
@@ -100,6 +115,14 @@ def classify_gpu(record: GpuQueryRecord) -> GpuTriage:
     if mem_temp is not None and mem_temp >= mem_max:
         status = _worse(status, GpuStatus.DRAIN_THERMAL)
         reasons.append(f"HBM temp {mem_temp} C >= memory max operating temp {mem_max} C")
+
+    if hw_power_brake:
+        status = _worse(status, GpuStatus.WARN)
+        reasons.append("HW Power Brake Slowdown Active (external power brake)")
+    if hw_unknown:
+        status = _worse(status, GpuStatus.WARN)
+        reasons.append("HW Slowdown Active and no flag names the cause")
+    hw_reason_count = int(hw_power_brake) + int(hw_unknown)
 
     if status == GpuStatus.HEALTHY or status == GpuStatus.WARN:
         if gpu_temp is not None and max_op is not None and gpu_temp >= max_op:
@@ -141,10 +164,18 @@ def classify_gpu(record: GpuQueryRecord) -> GpuTriage:
         floor = AIR_COOLED_THERMAL_FLOOR + LIQUID_COOLED_THERMAL_FLOOR
         escalation = list(THERMAL_ESCALATION)
     elif status == GpuStatus.WARN:
-        floor = list(WARN_FLOOR)
-        escalation = [
-            "Escalate to DRAIN_THERMAL if slowdown asserts; escalate to DRAIN_RMA if uncorrectable ECC appears."
-        ]
+        floor = []
+        escalation = []
+        if hw_reason_count:
+            floor.extend(HW_SLOWDOWN_FLOOR)
+            escalation.extend(HW_SLOWDOWN_ESCALATION)
+        if hw_power_brake:
+            floor.extend(HW_POWER_BRAKE_FLOOR)
+        if len(reasons) > hw_reason_count:
+            floor.extend(WARN_FLOOR)
+            escalation.append(
+                "Escalate to DRAIN_THERMAL if slowdown asserts; escalate to DRAIN_RMA if uncorrectable ECC appears."
+            )
     else:
         floor = ["No floor action. Keep the GPU in the healthy baseline set for this node."]
         escalation = ["None."]
@@ -158,6 +189,8 @@ def classify_gpu(record: GpuQueryRecord) -> GpuTriage:
         "power_limit_w": record.power_limit_w,
         "sw_thermal_slowdown": record.sw_thermal_slowdown,
         "hw_thermal_slowdown": record.hw_thermal_slowdown,
+        "hw_slowdown": record.hw_slowdown,
+        "hw_power_brake": record.hw_power_brake,
         "sw_power_cap": record.sw_power_cap,
         "volatile_dram_correctable": record.volatile_dram_correctable,
         "volatile_dram_uncorrectable": record.volatile_dram_uncorrectable,
@@ -176,6 +209,7 @@ def classify_gpu(record: GpuQueryRecord) -> GpuTriage:
         floor_guidance=floor,
         escalation_guidance=escalation,
         metrics=metrics,
+        recheck=status == GpuStatus.WARN and hw_reason_count > 0,
     )
 
 
