@@ -4,10 +4,29 @@ from __future__ import annotations
 
 import re
 
-from gpu_triage.models import Finding, TopoMatrix, TopologyTriage
+from gpu_triage.models import Finding, NicCheck, TopoMatrix, TopologyTriage
 
 NVLINK_RE = re.compile(r"^NV\d+$", re.IGNORECASE)
 FAR_LINKS = {"NODE", "PHB", "SYS", "PXB"}
+
+# The maintainer's rule: watch while the logs and data are being checked, and
+# drain once they point to physical work.
+CHECK_PCIE_STEPS = [
+    "Take another reading with `sudo nvidia-smi topo -m`.",
+    "Read `dmesg` and the BMC SEL for PCIe errors.",
+    "Save `lspci -D` and compare it with a healthy copy: --pci now.txt --pci-baseline healthy.txt",
+]
+CHECK_SOFTWARE_STEPS = [
+    "PCIe still sees every card, so check the NIC driver and firmware: `dmesg | grep mlx5`",
+    "Drain first if the fix would interrupt running jobs, such as a driver reload.",
+]
+PHYSICAL_STEPS = [
+    "Save `dmesg` and the BMC SEL before powering off.",
+    "Reseat the card, then the riser or internal cable. Do one part at a time and run `lspci` "
+    "after each.",
+    "Swap in a known good card.",
+    "If the known good card is missing too, suspect the slot, the riser or the PCIe switch.",
+]
 
 
 def _gpu_index(name: str) -> int:
@@ -15,7 +34,68 @@ def _gpu_index(name: str) -> int:
     return int(match.group(1)) if match else -1
 
 
-def classify_topology(matrix: TopoMatrix) -> TopologyTriage:
+def _missing_nic_finding(matrix: TopoMatrix, no_pix: list[str], pci: NicCheck | None) -> Finding:
+    """Say which GPU lost its NIC, and whether PCIe still sees the card."""
+    message = f"{len(matrix.nics)} NICs listed for {len(matrix.gpus)} GPUs"
+    if no_pix:
+        message += f"; no PIX NIC for {', '.join(no_pix)}"
+    gpu_index = _gpu_index(no_pix[0]) if len(no_pix) == 1 else None
+
+    if pci is None:
+        return Finding("NIC_MISSING", "WARN", message, gpu_index, steps=CHECK_PCIE_STEPS)
+    if not pci.lost:
+        return Finding("NIC_MISSING", "WARN", message, gpu_index, steps=CHECK_SOFTWARE_STEPS)
+
+    bus_id = None
+    if pci.moved:
+        message += (
+            f"; PCIe lost {pci.lost} network card(s) and the bus numbers moved, so find the "
+            "card with the server's slot map"
+        )
+    else:
+        cards = ", ".join(f"{nic.address} ({nic.name})" for nic in pci.gone)
+        message += f"; PCIe no longer sees {cards}"
+        bus_id = pci.gone[0].address if len(pci.gone) == 1 else None
+    return Finding("NIC_OFF_PCIE", "FAIL", message, gpu_index, bus_id, steps=PHYSICAL_STEPS)
+
+
+def _match_rails_by_pix(
+    matrix: TopoMatrix, pci: NicCheck | None
+) -> tuple[list[Finding], list[dict]]:
+    """With a NIC missing, the numbers no longer line up, so go by the PIX links."""
+    rail_map: list[dict] = []
+    for src in matrix.gpus:
+        row = matrix.links.get(src, {})
+        pix_nics = [nic for nic in matrix.nics if row.get(nic, "").upper() == "PIX"]
+        nic = pix_nics[0] if pix_nics else None
+        rail_map.append(
+            {
+                "gpu": src,
+                "gpu_index": _gpu_index(src),
+                "expected_nic": nic,
+                "expected_link": "PIX" if nic else "MISSING",
+                "pix_nics": pix_nics,
+                "numa": matrix.numa_affinity.get(src),
+                "nic_legend": matrix.nic_legend.get(nic, "") if nic else "",
+            }
+        )
+
+    no_pix = [rail["gpu"] for rail in rail_map if not rail["pix_nics"]]
+    paired = {nic for rail in rail_map for nic in rail["pix_nics"]}
+    findings = [
+        Finding(
+            code="RAIL_NOT_PIX",
+            severity="FAIL",
+            message=f"{nic} is not PIX to any GPU, expected PIX to one of {', '.join(no_pix)}",
+        )
+        for nic in matrix.nics
+        if nic not in paired
+    ]
+    findings.append(_missing_nic_finding(matrix, no_pix, pci))
+    return findings, rail_map
+
+
+def classify_topology(matrix: TopoMatrix, pci: NicCheck | None = None) -> TopologyTriage:
     findings: list[Finding] = []
     rail_map: list[dict] = []
     nvlink_ok = True
@@ -23,6 +103,7 @@ def classify_topology(matrix: TopoMatrix) -> TopologyTriage:
 
     gpus = matrix.gpus
     nics = matrix.nics
+    nic_missing = len(nics) < len(gpus)
 
     for i, src in enumerate(gpus):
         row = matrix.links.get(src, {})
@@ -44,11 +125,14 @@ def classify_topology(matrix: TopoMatrix) -> TopologyTriage:
                     )
                 )
 
-        expected_nic = nics[i] if i < len(nics) else None
+        if nic_missing:
+            continue
+
+        expected_nic = nics[i]
         pix_nics = [nic for nic in nics if row.get(nic, "").upper() == "PIX"]
-        primary_link = row.get(expected_nic, "MISSING") if expected_nic else "MISSING"
+        primary_link = row.get(expected_nic, "MISSING")
         numa = matrix.numa_affinity.get(src)
-        legend = matrix.nic_legend.get(expected_nic, "") if expected_nic else ""
+        legend = matrix.nic_legend.get(expected_nic, "")
 
         rail_map.append(
             {
@@ -61,18 +145,6 @@ def classify_topology(matrix: TopoMatrix) -> TopologyTriage:
                 "nic_legend": legend,
             }
         )
-
-        if expected_nic is None:
-            rail_aligned = False
-            findings.append(
-                Finding(
-                    code="NIC_MISSING",
-                    severity="FAIL",
-                    message=f"{src} has no matching NIC column for 1:1 rail alignment",
-                    gpu_index=_gpu_index(src),
-                )
-            )
-            continue
 
         if primary_link.upper() != "PIX":
             rail_aligned = False
@@ -129,13 +201,21 @@ def classify_topology(matrix: TopoMatrix) -> TopologyTriage:
                 )
             )
 
+    if nic_missing:
+        rail_aligned = False
+        rail_findings, rail_map = _match_rails_by_pix(matrix, pci)
+        findings.extend(rail_findings)
+
     if not gpus:
         nvlink_ok = False
         findings.append(
             Finding(code="NO_GPUS", severity="FAIL", message="topology matrix contains no GPUs")
         )
 
-    status = "PASS" if nvlink_ok and rail_aligned and not findings else "FAIL"
+    if any(finding.severity == "FAIL" for finding in findings):
+        status = "FAIL"
+    else:
+        status = "WARN" if findings else "PASS"
     if status == "PASS":
         findings.append(
             Finding(

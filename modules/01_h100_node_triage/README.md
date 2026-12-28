@@ -28,6 +28,8 @@ The other six GPUs sit near 60 C, ~660–670 W, ECC counters at zero. Topology o
 | `DRAIN_THERMAL` | SW/HW thermal slowdown, GPU temp at/above slowdown, or HBM at/above memory max operating temp | Drain |
 | `DRAIN_RMA` | Uncorrectable DRAM ECC, remapped-row uncorrectable count, or remapping failure | Drain and RMA the GPU |
 
+A missing NIC has its own rule: see [When a NIC disappears](#when-a-nic-disappears).
+
 `DRAIN_RMA` outranks `DRAIN_THERMAL` on the same GPU. Any drain-class GPU or a topology FAIL fails the node and prints:
 
 ```bash
@@ -66,7 +68,7 @@ A broken link does not do this. The label says which switches and CPUs sit betwe
 | What happened to NIC 3 | `GPU3<->NIC3` | What to check |
 | --- | --- | --- |
 | Link runs slow | still `PIX` | Link speed and width, for example `current_link_width` in sysfs |
-| Link is dead | NIC 3 is not listed | Count the NICs, then `lspci` |
+| Link is dead | No `PIX` NIC for GPU 3, and one NIC fewer in the list | [When a NIC disappears](#when-a-nic-disappears) |
 | Card is in the wrong slot | `NODE` or `SYS` | The slot against the server's slot map |
 
 NVIDIA documents what the labels mean ([nvml.h](https://github.com/NVIDIA/go-nvml/blob/main/gen/nvml/nvml.h)). The slow and dead rows are `inferred` from that.
@@ -82,6 +84,39 @@ other NICs: NODE                        other NICs: NODE
 
 For `SYS`, NIC 3 would have to be plugged into CPU 1, and then every link NIC 3 has would change. NVIDIA's [DGX H100 matrix](https://docs.nvidia.com/dgx-basepod/deployment-guide-dgx-basepod/latest/nvlink.html) follows the same pattern.
 
+## When a NIC disappears
+
+`nvidia-smi topo -m` lists 7 NICs instead of 8. Drain means no new jobs start on the compute node, running jobs finish and a tech gets it for hands-on work ([Slurm `DRAIN`](https://slurm.schedmd.com/scontrol.html)). So the rule is: watch while the logs and data are being checked, and drain once they point to physical work.
+
+```
+fewer NICs than GPUs in topo -m
+        |
+        v
+does lspci still see every card?
+        |-- not checked yet --> WATCH  NIC_MISSING    read dmesg and the SEL, save lspci -D
+        |-- yes --------------> WATCH  NIC_MISSING    driver or firmware
+        '-- no ---------------> DRAIN  NIC_OFF_PCIE   card, riser, slot or PCIe switch
+```
+
+Once drained, work from the least to the most impact, one part at a time, and run `lspci` after each step: reseat the card, reseat the riser or internal cable, swap in a known good card, then suspect the slot or the PCIe switch.
+
+**Which card is it?** The kit does not trust NIC numbers here. They follow the order the system found the cards in, so when NIC 3 disappears NIC 4 can become the new NIC 3 (`inferred`). It uses two things instead:
+
+- **The `PIX` links.** The GPU with no `PIX` NIC is the one that lost its card.
+- **The PCIe address**, such as `0000:5e:00.0`. The kit compares `lspci -D` from now with a copy saved while the compute node was healthy.
+
+Bus numbers can move too, for example when a card with its own PCIe bridge is added or removed (`inferred`). If a new address appears, the kit says so and points to the server's slot map without naming a card.
+
+| Claim | Label | Source |
+| --- | --- | --- |
+| A card can vanish from `lspci` while the bridges above it stay listed | `documented` as one user's report on a DGX Spark | [NVIDIA forum](https://forums.developer.nvidia.com/t/connectx-7-nics-no-longer-appear/363193) |
+| A card that stopped answering reads as all ones | `documented` | [Linux kernel PCI error recovery](https://docs.kernel.org/PCI/pci-error-recovery.html) |
+| `lspci` shows that card as `(rev ff)`, so the kit counts it as gone | `inferred` | From the row above |
+| Newer drivers print the PCIe address and slot with `nvidia-smi topo -nic` | `documented` | [nvidia-smi manual](https://docs.nvidia.com/deploy/nvidia-smi/index.html) |
+| NVIDIA's NIC monitor treats a NIC missing for 3 checks in a row as fatal | `documented` | [NVSentinel](https://docs.nvidia.com/nvsentinel/v1.36.0/components/nic-health-monitor.md) |
+
+The kit reads one snapshot, so it does not count checks in a row.
+
 ## Fixtures
 
 | Path | Contents |
@@ -92,6 +127,7 @@ For `SYS`, NIC 3 would have to be plugged into CPU 1, and then every link NIC 3 
 | `fixtures/day1_h100_r04u12/nvidia_smi_topo.txt` | Healthy `NV18` + `PIX` rails |
 | `fixtures/day1_h100_r04u12/nvidia_smi_topo_degraded.txt` | NIC 3 in the wrong slot, so `GPU3<->NIC3` reads `NODE` |
 | `fixtures/day1_h100_r04u12/nvidia_smi_topo_nvlink_down.txt` | `GPU2<->GPU6` falls from `NV18` to `SYS` |
+| `fixtures/nic_missing_h100_r04u12/` | Synthetic. `topo -m` without GPU 3's NIC and the other NICs renumbered, plus `lspci -D` from before and after |
 | `fixtures/healthy_h100_r04u12/` | All-healthy query, summary, and topology |
 | `fixtures/warn_h100_r04u12/` | GPU 2 WARN: 84 C, correctable ECC, SW Power Cap |
 
@@ -101,6 +137,12 @@ Capture the same dumps on a live node:
 nvidia-smi -q -d TEMPERATURE,POWER,ECC,PERFORMANCE,ROW_REMAPPER > /tmp/nvidia_smi_q_thermal_ecc.txt
 nvidia-smi topo -m > /tmp/nvidia_smi_topo.txt
 gpu-triage triage --node "$(hostname -s)" --query /tmp/nvidia_smi_q_thermal_ecc.txt --topo /tmp/nvidia_smi_topo.txt
+```
+
+Save the network cards once while the compute node is healthy, so there is something to compare with later:
+
+```bash
+lspci -D > lspci_healthy.txt
 ```
 
 ## CLI examples

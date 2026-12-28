@@ -9,6 +9,7 @@ from pathlib import Path
 from gpu_triage import __version__
 from gpu_triage.engine import build_report
 from gpu_triage.errors import ParseError
+from gpu_triage.pci_parser import compare_nics, parse_lspci
 from gpu_triage.report import render_human, render_json
 from gpu_triage.throttle import (
     DEFAULT_BASELINE_CLOCK_MHZ,
@@ -51,6 +52,11 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         help="Path to `nvidia-smi topo -m` text dump",
     )
+    triage.add_argument("--pci", help="Path to an `lspci -D` dump from now")
+    triage.add_argument(
+        "--pci-baseline",
+        help="Path to an `lspci -D` dump saved while the compute node was healthy",
+    )
     triage.add_argument(
         "--json",
         action="store_true",
@@ -87,6 +93,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--node", help=argparse.SUPPRESS)
     parser.add_argument("--query", help=argparse.SUPPRESS)
     parser.add_argument("--topo", help=argparse.SUPPRESS)
+    parser.add_argument("--pci", help=argparse.SUPPRESS)
+    parser.add_argument("--pci-baseline", help=argparse.SUPPRESS)
     parser.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
     return parser
 
@@ -132,8 +140,14 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         parser.error("triage requires --node, --query, and --topo")
 
+    if bool(args.pci) != bool(args.pci_baseline):
+        parser.error("--pci and --pci-baseline are compared, so pass both")
+
     try:
-        report = build_report(node, _read(query), _read(topo))
+        pci = None
+        if args.pci:
+            pci = compare_nics(parse_lspci(_read(args.pci_baseline)), parse_lspci(_read(args.pci)))
+        report = build_report(node, _read(query), _read(topo), pci)
     except ParseError as exc:
         print(f"gpu-triage: {exc}", file=sys.stderr)
         return 2

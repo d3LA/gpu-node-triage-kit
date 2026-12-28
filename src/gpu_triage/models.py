@@ -72,6 +72,23 @@ class Finding:
     message: str
     gpu_index: int | None = None
     bus_id: str | None = None
+    steps: list[str] = field(default_factory=list)
+
+
+@dataclass
+class PciNic:
+    address: str
+    name: str
+    answers: bool
+
+
+@dataclass
+class NicCheck:
+    """Network cards that PCIe had when the node was healthy and does not have now."""
+
+    gone: list[PciNic]
+    lost: int
+    moved: bool
 
 
 @dataclass
