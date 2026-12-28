@@ -121,14 +121,13 @@ Day 2 60-minute CSV with a thermal slowdown window and a later rack power-cap wi
 
 ```
 THROTTLE  INCIDENT  worst=THERMAL_SLOWDOWN  samples=60
-peak_temp=88 C  min_sm_clock=1395 MHz  baseline_clock=1980 MHz  slowdown_temp=85 C
+peak_temp=84 C  min_sm_clock=1395 MHz  baseline_clock=1980 MHz  slowdown_temp=85 C
 straggler_slowdown=29.55%  HEALTHY=35  SW_POWER_CAP=10  THERMAL_SLOWDOWN=15  HW_POWER_BRAKE=0
 
 INCIDENT WINDOWS
-  min 20-34  THERMAL_SLOWDOWN  peak=88 C  min_clock=1395 MHz  slowdown=29.55%
+  min 20-34  THERMAL_SLOWDOWN  peak=84 C  min_clock=1395 MHz  slowdown=29.55%
     - SW_Thermal_Slowdown active
-    - HW_Thermal_Slowdown active
-    - throttle reasons SW_Thermal_Slowdown|HW_Thermal_Slowdown (0x0000000000000060)
+    - throttle reasons SW_Thermal_Slowdown (0x0000000000000020)
   min 45-54  SW_POWER_CAP  peak=55 C  min_clock=1605 MHz  slowdown=18.94%
     - SW_Power_Cap asserted (mask 0x4); software/rack power cap
 
@@ -159,9 +158,9 @@ ACTION  do not RMA the GPU; run the air-cooled or liquid-cooled checks above
 
 | Class | Signature | Typical telemetry | Do this |
 | --- | --- | --- | --- |
-| `THERMAL_SLOWDOWN` | Mask `0x60` / `Thermal_Slowdown`, or temp >= slowdown with falling clocks and power well below the limit | 88 C, 488 W / 700 W, 1395 MHz | Do not RMA the GPU. Air-cooled H100/H200: fans, intake, TIM/heatsink. Liquid-cooled GB200/GB300: delta-T, cold plate, QD, CDU flow |
+| `THERMAL_SLOWDOWN` | Bit `0x20` or `0x40` / `Thermal_Slowdown`, or temp >= slowdown with falling clocks and power well below the limit | 84 C, 488 W / 700 W, 1395 MHz | Do not RMA the GPU. Air-cooled H100/H200: fans, intake, TIM/heatsink. Liquid-cooled GB200/GB300: delta-T, cold plate, QD, CDU flow |
 | `SW_POWER_CAP` | Mask `0x04` / `SW_Power_Cap`, or a cool GPU hugging >=95% of a reduced limit with reduced SM clock | 55 C, 498 W / 500 W, 1605 MHz | Fleet Power Manager / Redfish `PowerLimit`, Slurm `nvidia-smi -pl`, PSU/PDB shelf policy |
-| `HW_POWER_BRAKE` | Mask `0x80` / `HW_Power_Brake` | Clocks collapse while `PWR_BRK#` is asserted | PSU redundancy, PDB / Bianca rails, BMC SEL for OCP or rail droop |
+| `HW_POWER_BRAKE` | Bit `0x80` / `HW_Power_Brake` (mask `0x88` with HW Slowdown) | Clocks collapse while `PWR_BRK#` is asserted | PSU redundancy, PDB / Bianca rails, BMC SEL for OCP or rail droop |
 | `HEALTHY` | No active throttle bits or heuristic match | ~61 C, ~670 W / 700 W, 1980 MHz | Keep |
 
 ## Tests

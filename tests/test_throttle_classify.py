@@ -42,7 +42,7 @@ def test_healthy_baseline_row() -> None:
 
 def test_hw_power_brake_outranks_other_reasons() -> None:
     sample = classify_sample(
-        _row(3, temp=63, power=412, clock=210, reasons="HW_Power_Brake (0x0000000000000080)")
+        _row(3, temp=63, power=412, clock=210, reasons="HW_Slowdown|HW_Power_Brake_Slowdown (0x0000000000000088)")
     )
     assert sample.classification == ThrottleClass.HW_POWER_BRAKE
     assert any("PWR_BRK#" in reason for reason in sample.reasons)
@@ -61,13 +61,20 @@ def test_thermal_slowdown_from_bitmask() -> None:
     sample = classify_sample(
         _row(
             34,
-            temp=88,
+            temp=84,
             power=488,
             clock=1395,
-            reasons="SW_Thermal_Slowdown|HW_Thermal_Slowdown (0x0000000000000060)",
+            reasons="SW_Thermal_Slowdown (0x0000000000000020)",
         )
     )
     assert sample.classification == ThrottleClass.THERMAL_SLOWDOWN
+
+
+def test_hw_thermal_slowdown_from_bitmask() -> None:
+    # synthetic: 0x68 = SW thermal + HW thermal + HW Slowdown, at half clock or less.
+    sample = classify_sample(_row(34, temp=88, power=300, clock=900, reasons="0x68"))
+    assert sample.classification == ThrottleClass.THERMAL_SLOWDOWN
+    assert "HW_Thermal_Slowdown active" in sample.reasons
 
 
 def test_thermal_slowdown_heuristic_without_bitmask() -> None:
@@ -122,7 +129,7 @@ def test_60m_fixture_row_classes(telemetry_60m: str) -> None:
 def test_contiguous_incident_windows_on_60m_fixture(telemetry_60m: str) -> None:
     report = build_throttle_report(parse_telemetry_csv(telemetry_60m))
     assert report.verdict == "INCIDENT"
-    assert report.peak_temp_c == 88
+    assert report.peak_temp_c == 84
     assert report.min_sm_clock_mhz == 1395
     assert report.straggler_slowdown_pct == clock_slowdown_pct(1395, 1980)
     assert len(report.incident_windows) == 2
@@ -132,7 +139,7 @@ def test_contiguous_incident_windows_on_60m_fixture(telemetry_60m: str) -> None:
     assert thermal.start_minute == 20
     assert thermal.end_minute == 34
     assert thermal.duration_minutes == 15
-    assert thermal.peak_temp_c == 88
+    assert thermal.peak_temp_c == 84
     assert thermal.min_sm_clock_mhz == 1395
 
     assert power_cap.classification == ThrottleClass.SW_POWER_CAP
@@ -165,8 +172,8 @@ def test_hw_power_brake_window(hw_power_brake_csv: str) -> None:
 
 def test_split_windows_when_class_changes_or_gap() -> None:
     rows = [
-        _row(0, temp=88, power=488, clock=1395, reasons="0x60"),
-        _row(1, temp=88, power=488, clock=1395, reasons="0x60"),
+        _row(0, temp=84, power=488, clock=1395, reasons="0x20"),
+        _row(1, temp=84, power=488, clock=1395, reasons="0x20"),
         _row(2),
         _row(3, temp=55, power=498, limit=500, clock=1605, reasons="0x4"),
         _row(5, temp=55, power=498, limit=500, clock=1605, reasons="0x4"),

@@ -9,7 +9,7 @@ def test_cli_throttle_human_60m_incident(day2_dir: Path, capsys) -> None:
     out = capsys.readouterr().out
     assert rc == 1
     assert "THROTTLE  INCIDENT" in out
-    assert "peak_temp=88 C" in out
+    assert "peak_temp=84 C" in out
     assert "min_sm_clock=1395 MHz" in out
     assert "min 20-34  THERMAL_SLOWDOWN" in out
     assert "min 45-54  SW_POWER_CAP" in out
@@ -25,7 +25,7 @@ def test_cli_throttle_json_60m(day2_dir: Path, capsys) -> None:
     payload = json.loads(capsys.readouterr().out)
     assert rc == 1
     assert payload["verdict"] == "INCIDENT"
-    assert payload["peak_temp_c"] == 88
+    assert payload["peak_temp_c"] == 84
     assert payload["min_sm_clock_mhz"] == 1395
     assert payload["baseline_clock_mhz"] == 1980
     assert payload["slowdown_temp_c"] == 85

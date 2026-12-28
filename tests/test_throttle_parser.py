@@ -12,8 +12,8 @@ def test_parse_60m_lab_csv(telemetry_60m: str) -> None:
     assert rows[0].power_limit_w == 700.0
     assert rows[0].clocks_sm_mhz == 1980
     assert rows[0].throttle_mask == 0
-    assert rows[20].throttle_mask == 0x60
-    assert rows[34].temperature_gpu_c == 88
+    assert rows[20].throttle_mask == 0x20
+    assert rows[34].temperature_gpu_c == 84
     assert rows[34].clocks_sm_mhz == 1395
     assert rows[34].power_draw_w == 488.0
     assert rows[45].throttle_mask == 0x04
@@ -30,7 +30,7 @@ def test_parse_raw_nvidia_smi_csv_headers_and_units(raw_nvidia_smi_csv: str) -> 
     assert rows[0].power_draw_w == 665.20
     assert rows[0].power_limit_w == 700.00
     assert rows[0].clocks_sm_mhz == 1980
-    assert rows[2].throttle_mask == 0x60
+    assert rows[2].throttle_mask == 0x20
     assert rows[4].throttle_mask == 0x04
     assert rows[4].power_limit_w == 500.00
 
@@ -38,9 +38,9 @@ def test_parse_raw_nvidia_smi_csv_headers_and_units(raw_nvidia_smi_csv: str) -> 
 def test_parse_hw_power_brake_fixture(hw_power_brake_csv: str) -> None:
     rows = parse_telemetry_csv(hw_power_brake_csv)
     assert len(rows) == 8
-    assert rows[3].throttle_mask == 0x80
-    assert rows[5].clocks_throttle_reasons_active == "0x0000000000000080"
-    assert rows[5].throttle_mask == 0x80
+    assert rows[3].throttle_mask == 0x88
+    assert rows[5].clocks_throttle_reasons_active == "0x0000000000000088"
+    assert rows[5].throttle_mask == 0x88
 
 
 def test_parse_throttle_mask_from_names_and_hex() -> None:
