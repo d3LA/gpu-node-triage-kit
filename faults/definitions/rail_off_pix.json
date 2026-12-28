@@ -1,17 +1,18 @@
 {
   "id": "rail_off_pix",
-  "title": "One GPU loses its direct path to its own NIC",
+  "title": "NIC 3's card is in the wrong PCIe slot",
   "platform": "hgx_h100_sxm5",
   "kind": "topology",
   "origin": {
     "scope": "rail",
-    "part": "PCIe path between GPU 3 and NIC 3",
+    "part": "NIC 3's card, plugged into a slot that does not share GPU 3's PCIe switch",
     "evidence": {
       "label": "inferred",
-      "note": "No public report found of a hardware fault that moves a rail from PIX to NODE. A NIC in the wrong PCIe slot would read this way. AMD's cluster guide describes a failing PCIe path as a link running below its normal speed or width.",
       "sources": [
-        "https://instinct.docs.amd.com/projects/cluster-documentation/latest/how-to/troubleshooting.html"
-      ]
+        "https://github.com/NVIDIA/go-nvml/blob/main/gen/nvml/nvml.h",
+        "https://docs.nvidia.com/deploy/nvidia-smi/index.html"
+      ],
+      "note": "NVIDIA defines the labels by the switches, host bridges and NUMA nodes between two devices, so a slow or broken link would not turn PIX into NODE. A card in another slot would. No public report of this mistake was found."
     }
   },
   "signals": [
@@ -41,14 +42,14 @@
       "effect": "No change on the GPU die.",
       "evidence": {
         "label": "inferred",
-        "note": "The fault is on the PCIe path."
+        "note": "The GPU is not involved. Only the NIC is in another slot."
       }
     },
     "L1": {
       "effect": "nvidia-smi shows healthy clocks, power and temperature on GPU 3.",
       "evidence": {
         "label": "inferred",
-        "note": "The fault is on the PCIe path."
+        "note": "The GPU is not involved. Only the NIC is in another slot."
       }
     },
     "L2": {
@@ -81,6 +82,6 @@
     "command": "gpu-triage triage",
     "verdict": "FAIL",
     "finding": "RAIL_NOT_PIX",
-    "next_action": "Drain the compute node, then check the PCIe path between GPU 3 and NIC 3."
+    "next_action": "Drain the compute node, then check which PCIe slot NIC 3 is in against the server's slot map."
   }
 }

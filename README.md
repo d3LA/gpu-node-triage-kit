@@ -64,7 +64,7 @@ gpu-triage triage \
   --topo  fixtures/healthy_h100_r04u12/nvidia_smi_topo.txt
 ```
 
-Degraded rail (GPU 3 primary NIC falls from PIX to NODE):
+Wrong slot (NIC 3 does not share a PCIe switch with GPU 3, so the pair reads NODE instead of PIX):
 
 ```bash
 gpu-triage triage \

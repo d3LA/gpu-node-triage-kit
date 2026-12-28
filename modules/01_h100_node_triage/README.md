@@ -59,9 +59,19 @@ On this HGX layout each GPU has a local ConnectX HCA on the same PCIe switch:
 
 A healthy 8-rail node is 1:1: `GPU i` is `PIX` to `NIC i`, `NV18` to every other GPU. `NODE` between a GPU and a non-primary NIC on the same socket is expected. `SYS` from `GPU0–3` to `NIC4–7` is expected. `SYS` (or `NODE`/`PHB`) on the **primary** pair is a triage FAIL.
 
-The degraded fixture `fixtures/day1_h100_r04u12/nvidia_smi_topo_degraded.txt` drops `GPU3<->NIC3` from `PIX` to `NODE`.
+The degraded fixture `fixtures/day1_h100_r04u12/nvidia_smi_topo_degraded.txt` shows NIC 3 plugged into the wrong slot, so `GPU3<->NIC3` reads `NODE` instead of `PIX`.
 
-It cannot drop to `SYS`. GPU 3 and NIC 3 both read `NODE` to the other devices on NUMA node 0, so they are on the same CPU, and `SYS` only appears between two CPUs:
+A broken link does not do this. The label says which switches and CPUs sit between two devices, not how well the link works:
+
+| What happened to NIC 3 | `GPU3<->NIC3` | What to check |
+| --- | --- | --- |
+| Link runs slow | still `PIX` | Link speed and width, for example `current_link_width` in sysfs |
+| Link is dead | NIC 3 is not listed | Count the NICs, then `lspci` |
+| Card is in the wrong slot | `NODE` or `SYS` | The slot against the server's slot map |
+
+NVIDIA documents what the labels mean ([nvml.h](https://github.com/NVIDIA/go-nvml/blob/main/gen/nvml/nvml.h)). The slow and dead rows are `inferred` from that.
+
+In this fixture the pair cannot read `SYS`. GPU 3 and NIC 3 both read `NODE` to the other devices on NUMA node 0, so they are on the same CPU, and `SYS` only appears between two CPUs:
 
 ```
 CPU 0                                   CPU 1
@@ -80,7 +90,7 @@ For `SYS`, NIC 3 would have to be plugged into CPU 1, and then every link NIC 3 
 | `fixtures/day1_h100_r04u12/nvidia_smi_q_thermal_ecc.txt` | Compact `-q -d TEMPERATURE,POWER,ECC` dump matching the Day 1 simulator keys, expanded to 8 GPUs |
 | `fixtures/day1_h100_r04u12/nvidia_smi_q_thermal_ecc_full.txt` | Nested ECC layout closer to stock `nvidia-smi -q` |
 | `fixtures/day1_h100_r04u12/nvidia_smi_topo.txt` | Healthy `NV18` + `PIX` rails |
-| `fixtures/day1_h100_r04u12/nvidia_smi_topo_degraded.txt` | GPU 3 primary NIC on `NODE` |
+| `fixtures/day1_h100_r04u12/nvidia_smi_topo_degraded.txt` | NIC 3 in the wrong slot, so `GPU3<->NIC3` reads `NODE` |
 | `fixtures/day1_h100_r04u12/nvidia_smi_topo_nvlink_down.txt` | `GPU2<->GPU6` falls from `NV18` to `SYS` |
 | `fixtures/healthy_h100_r04u12/` | All-healthy query, summary, and topology |
 | `fixtures/warn_h100_r04u12/` | GPU 2 WARN: 84 C, correctable ECC, SW Power Cap |
