@@ -63,6 +63,11 @@ def evaluate(expression: str) -> float:
     return visit(ast.parse(expression.strip(), mode="eval"))
 
 
+def calculation_result(calculation: str) -> float:
+    """Return the stated result of 'a * b = c'."""
+    return evaluate(calculation.rpartition("=")[2])
+
+
 def _calculation_error(calculation: str) -> str | None:
     left, equals, right = calculation.rpartition("=")
     if not equals:
@@ -135,6 +140,9 @@ def fault_errors(fault: dict[str, Any], platforms: dict[str, dict]) -> Iterator[
         if not signal.get("shown_by"):
             yield f"{where}: name the command that shows it"
         yield from evidence_errors(where, signal.get("evidence"))
+
+    if "step_sync_ms" in fault:
+        yield from evidence_errors(f"{name}.step_sync_ms", fault["step_sync_ms"].get("evidence"))
 
     if tuple(fault["layers"]) != LAYERS:
         yield f"{name}: layers must be {', '.join(LAYERS)}"

@@ -29,6 +29,13 @@
       }
     }
   ],
+  "step_sync_ms": {
+    "value": 38,
+    "evidence": {
+      "label": "synthetic",
+      "note": "Lab All-Reduce time between compute nodes. The healthy value is 15 ms."
+    }
+  },
   "layers": {
     "L0": {
       "effect": "No change on the GPU die.",
