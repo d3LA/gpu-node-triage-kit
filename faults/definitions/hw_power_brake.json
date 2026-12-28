@@ -6,14 +6,15 @@
   "samples": 3,
   "origin": {
     "scope": "compute node",
-    "part": "Power delivery: PSU, power distribution board or facility feed",
+    "part": "Power delivery: two or more failed PSUs, or the facility feed",
     "evidence": {
       "label": "documented",
       "sources": [
+        "https://dl.dell.com/content/manual32710519-dell-poweredge-xe9680-installation-and-service-manual.pdf?language=en-us",
         "https://docs.nvidia.com/deploy/nvml-api/620/api/group__nvmlClocksEventReasons.html",
         "https://github.com/NVIDIA/NVSentinel/issues/1666"
       ],
-      "note": "NVML names the system power supply as an example. The NVSentinel report traces a real case to a datacenter power event."
+      "note": "Dell's XE9680 manual (page 30) says two or more failed PSUs trigger the GPU power brake when the PSU redundancy policy is on. NVML names the system power supply as an example. The NVSentinel report traces a real case to a datacenter power event. No source was found for a power distribution board fault, so it is only listed as a check."
     }
   },
   "signals": [
@@ -48,17 +49,19 @@
     },
     {
       "field": "clocks_sm_mhz",
-      "value": 450,
+      "value": 495,
       "shown_by": "nvidia-smi --query-gpu=timestamp,temperature.gpu,power.draw,power.limit,clocks.sm,clocks_throttle_reasons.active --format=csv",
       "evidence": {
-        "label": "inferred",
-        "note": "No public H100 reading found. Scaled from two real ones: an A100 brakes to 288 MHz (20.4% of its 1410 MHz maximum) and a V100 to 360 MHz (24.7% of its 1455 MHz maximum). That gives 404 to 490 MHz on a 1980 MHz GPU, and 450 is near the middle.",
-        "calculation": "1980 * (288 / 1410 + 360 / 1455) / 2 = 447.2",
+        "label": "derived",
         "sources": [
-          "https://arxiv.org/abs/2308.12908",
+          "https://dl.dell.com/content/manual32710519-dell-poweredge-xe9680-installation-and-service-manual.pdf?language=en-us",
+          "https://github.com/tpn/pdfs/blob/master/NVIDIA%20H100%20Tensor%20Core%20GPU%20Architecture%20-%20NVIDIA%20Whitepaper%20(2023).pdf",
           "https://forums.developer.nvidia.com/t/hw-power-brake-slowdown/72351",
+          "https://arxiv.org/abs/2308.12908",
           "https://forums.developer.nvidia.com/t/power-consumption-of-gpus-does-not-go-above-100w-nvidia-smi/256737"
-        ]
+        ],
+        "note": "Dell's XE9680 manual (page 30) says the brake cuts GPU clocks to one-fourth of their normal rate. That server holds the same 8-GPU HGX H100 board. Older GPUs agree: a V100 braked to 24.7% of its maximum clock and an A100 to 20.4%.",
+        "calculation": "1980 / 4 = 495"
       }
     },
     {
@@ -67,10 +70,11 @@
       "shown_by": "nvidia-smi --query-gpu=timestamp,temperature.gpu,power.draw,power.limit,clocks.sm,clocks_throttle_reasons.active --format=csv",
       "evidence": {
         "label": "inferred",
-        "note": "No public H100 reading found. Scaled from a V100 that drew 103.59 W of its 250 W limit at 97% utilization while braked.",
+        "note": "No public H100 reading found. This is the top of a range from about 175 to 290 W. A V100 drew 103.59 W of its 250 W limit while braked, and an A100 stayed under 100 W of its 400 W limit.",
         "calculation": "700 * 103.59 / 250 = 290",
         "sources": [
-          "https://forums.developer.nvidia.com/t/hw-power-brake-slowdown/72351"
+          "https://forums.developer.nvidia.com/t/hw-power-brake-slowdown/72351",
+          "https://forums.developer.nvidia.com/t/power-consumption-of-gpus-does-not-go-above-100w-nvidia-smi/256737"
         ]
       }
     },
@@ -81,9 +85,11 @@
       "evidence": {
         "label": "documented",
         "sources": [
-          "https://www.nvidia.com/en-us/data-center/h100/"
+          "https://www.nvidia.com/en-us/data-center/h100/",
+          "https://forums.developer.nvidia.com/t/hw-power-brake-slowdown/72351",
+          "https://forums.developer.nvidia.com/t/power-consumption-of-gpus-does-not-go-above-100w-nvidia-smi/256737"
         ],
-        "note": "A brake does not change the configured limit."
+        "note": "700 W is NVIDIA's H100 figure. A brake does not change the configured limit: public nvidia-smi output from a braked V100 and a braked A100 still shows the full 250 W and 400 W."
       }
     }
   ],
@@ -114,19 +120,22 @@
       }
     },
     "L3": {
-      "effect": "Compute stretches to 308 ms on every braked GPU.",
+      "effect": "Compute stretches to 280 ms on every braked GPU.",
       "evidence": {
         "label": "inferred",
         "note": "Assumes compute time scales with 1 / SM clock.",
-        "calculation": "70 * 1980 / 450 = 308"
+        "calculation": "70 * 1980 / 495 = 280"
       }
     },
     "L4": {
-      "effect": "The training step grows from 85 ms to 323 ms, close to four times slower.",
+      "effect": "The training step grows from 85 ms to 295 ms, about three and a half times slower.",
       "evidence": {
         "label": "inferred",
-        "note": "Assumes compute time scales with 1 / SM clock.",
-        "calculation": "70 * 1980 / 450 + 15 = 323"
+        "note": "Assumes compute time scales with 1 / SM clock. Dell says performance drops to around one-fifth, which would make the step 365 ms.",
+        "calculation": "70 * 1980 / 495 + 15 = 295",
+        "sources": [
+          "https://dl.dell.com/content/manual32710519-dell-poweredge-xe9680-installation-and-service-manual.pdf?language=en-us"
+        ]
       }
     }
   },

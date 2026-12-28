@@ -14,6 +14,7 @@ from gpu_triage.faultlib.generate import observed_output, topology_links
 from gpu_triage.faultlib.rules import fault_rule_errors, topology_errors
 from gpu_triage.faultlib.schema import evaluate, fault_errors, load_library, platform_errors
 from gpu_triage.faultlib.verdict import verdict_errors
+from gpu_triage.topo_parser import parse_topo
 
 REPO = Path(__file__).resolve().parents[1]
 PLATFORMS, FAULTS = load_library(REPO / "faults")
@@ -73,6 +74,39 @@ def test_one_way_topology_link_is_caught() -> None:
     assert any("GPU3 to NIC3" in error for error in topology_errors("rail", links))
 
 
+def test_sys_between_devices_on_one_numa_node_is_caught() -> None:
+    fault = _broken("rail_off_pix")
+    fault["signals"][0]["value"]["link"] = "SYS"
+    errors = list(topology_errors("rail", topology_links(PLATFORM, fault)))
+    assert len(errors) == 1
+    assert "GPU3 to NIC3 reads SYS" in errors[0]
+
+
+@pytest.mark.parametrize("path", sorted(REPO.glob("fixtures/*/nvidia_smi_topo*.txt")), ids=str)
+def test_every_topology_fixture_is_physically_possible(path: Path) -> None:
+    links = parse_topo(path.read_text(encoding="utf-8")).links
+    assert list(topology_errors(path.name, links)) == []
+
+
+def test_missing_topology_row_is_caught() -> None:
+    links = topology_links(PLATFORM)
+    del links["NIC7"]
+    assert list(topology_errors("matrix", links)) == ["matrix: no row for NIC7"]
+
+
+def test_brake_clock_is_a_quarter_of_the_full_clock() -> None:
+    clock = _signal(FAULTS["hw_power_brake"], "clocks_sm_mhz")
+    assert clock["value"] == PLATFORM["facts"]["full_clock_mhz"]["value"] / 4 == 495
+    assert clock["evidence"]["label"] == "derived"
+    assert PLATFORM["facts"]["full_clock_mhz"]["evidence"]["label"] == "documented"
+
+
+def test_derived_value_must_equal_its_calculation() -> None:
+    fault = _broken("hw_power_brake")
+    _signal(fault, "clocks_sm_mhz")["value"] = 450
+    assert any("450, but its calculation gives 495" in e for e in fault_errors(fault, PLATFORMS))
+
+
 def test_wrong_verdict_is_caught() -> None:
     fault = _broken("sw_power_cap")
     fault["expected"]["verdict"] = "THERMAL_SLOWDOWN"
@@ -113,7 +147,7 @@ def test_hand_edited_fixture_is_caught_and_generate_repairs_it(tmp_path: Path, c
     for folder in ("faults", "fixtures"):
         shutil.copytree(REPO / folder, tmp_path / folder)
     csv = tmp_path / "fixtures" / "day2_throttle" / "hw_power_brake.csv"
-    csv.write_text(csv.read_text(encoding="utf-8").replace(",450,", ",615,"), encoding="utf-8")
+    csv.write_text(csv.read_text(encoding="utf-8").replace(",495,", ",615,"), encoding="utf-8")
 
     assert main(["check", "--repo", str(tmp_path)]) == 1
     assert "hw_power_brake.csv: differs" in capsys.readouterr().err

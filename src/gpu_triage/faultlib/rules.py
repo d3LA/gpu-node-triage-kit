@@ -18,7 +18,8 @@ HW_SLOWDOWN = EVENT_BITS["HW_SLOWDOWN"]
 HW_THERMAL = EVENT_BITS["HW_THERMAL_SLOWDOWN"]
 HW_BRAKE = EVENT_BITS["HW_POWER_BRAKE_SLOWDOWN"]
 SW_THERMAL = EVENT_BITS["SW_THERMAL_SLOWDOWN"]
-KNOWN_LINKS = {"X", "SYS", "NODE", "PHB", "PXB", "PIX"}
+SAME_NUMA_LINKS = {"NODE", "PHB", "PXB", "PIX"}
+KNOWN_LINKS = {"X", "SYS"} | SAME_NUMA_LINKS
 
 Facts = dict[str, float]
 Links = dict[str, dict[str, str]]
@@ -65,8 +66,10 @@ READING_RULES = [
     ReadingRule(
         "sw-thermal-above-max-operating-temp",
         "SW Thermal Slowdown needs a GPU above its maximum operating temperature",
-        "documented",
-        NVIDIA_SMI,
+        # documented: the GPU or its memory. inferred: checked on the GPU alone, because
+        # definitions have no memory temperature. A memory fault would need one first.
+        "inferred",
+        NVML_HEADER,
         lambda r, f: bool(r.mask & SW_THERMAL)
         and r.temperature_gpu_c <= f["max_operating_temp_c"],
     ),
@@ -101,7 +104,11 @@ def reading_errors(name: str, readings: list[Reading], facts: Facts) -> Iterator
 
 
 def topology_errors(name: str, links: Links) -> Iterator[str]:
-    """A link is one physical path, so both directions must read the same."""
+    """A link is one physical path, so the whole matrix has to agree with itself."""
+    missing = sorted({b for row in links.values() for b in row} - set(links))
+    if missing:
+        yield f"{name}: no row for {', '.join(missing)}"
+        return
     for a, row in links.items():
         for b, link in row.items():
             if (a == b) != (link == "X"):
@@ -110,6 +117,16 @@ def topology_errors(name: str, links: Links) -> Iterator[str]:
                 yield f"{name}: {a} to {b} has unknown link type {link!r}"
             if a < b and links[b][a] != link:
                 yield f"{name}: {a} to {b} reads {link} but {b} to {a} reads {links[b][a]}"
+            # documented: SYS crosses NUMA nodes and the other PCIe links do not (nvidia-smi).
+            # So two devices that share a NUMA node with a third cannot read SYS to each other.
+            if a < b and link == "SYS":
+                for c in links:
+                    if {links[a][c], links[b][c]} <= SAME_NUMA_LINKS:
+                        yield (
+                            f"{name}: {a} to {b} reads SYS, but both are on the same "
+                            f"NUMA node as {c}"
+                        )
+                        break
 
 
 def fault_rule_errors(platform: dict[str, Any], fault: dict[str, Any]) -> Iterator[str]:

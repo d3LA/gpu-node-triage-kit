@@ -47,7 +47,7 @@ def test_reading_is_the_last_generated_sample(name: str) -> None:
     [
         ("thermal_slowdown", 99.4, 15, 29.4, 114.4),
         ("sw_power_cap", 86.4, 15, 0, 101.4),
-        ("hw_power_brake", 308.0, 15, 0, 323.0),
+        ("hw_power_brake", 280.0, 15, 0, 295.0),
         ("rail_off_pix", 70, 38, 0, 108),
     ],
 )
@@ -71,7 +71,7 @@ def test_healthy_node_has_eight_readings_and_an_85_ms_step() -> None:
 
 def test_rail_fault_reads_the_same_in_both_directions() -> None:
     links = parse_topo(EXPORTED["rail_off_pix"]["topology"]).links
-    assert links["GPU3"]["NIC3"] == links["NIC3"]["GPU3"] == "SYS"
+    assert links["GPU3"]["NIC3"] == links["NIC3"]["GPU3"] == "NODE"
 
 
 def test_layer_text_that_disagrees_with_the_step_time_is_caught() -> None:

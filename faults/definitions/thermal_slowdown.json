@@ -9,7 +9,7 @@
     "part": "GPU cooling path: airflow, heatsink or thermal interface",
     "evidence": {
       "label": "inferred",
-      "note": "The flag proves the GPU is too warm. It does not say which cooling part failed."
+      "note": "The flag proves the GPU or its memory is too warm, and the 84 C reading points to the GPU. Neither says which cooling part failed."
     }
   },
   "signals": [
@@ -23,9 +23,10 @@
         "label": "documented",
         "sources": [
           "https://docs.nvidia.com/deploy/nvml-api/620/api/group__nvmlClocksEventReasons.html",
-          "https://docs.nvidia.com/deploy/nvidia-smi/index.html"
+          "https://docs.nvidia.com/deploy/nvidia-smi/index.html",
+          "https://github.com/NVIDIA/go-nvml/blob/main/gen/nvml/nvml.h"
         ],
-        "note": "Software lowers the clocks to keep the GPU at or below its maximum operating temperature."
+        "note": "Software lowers the clocks to keep the GPU and its memory at or below their maximum operating temperatures."
       }
     },
     {

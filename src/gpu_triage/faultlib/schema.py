@@ -102,9 +102,23 @@ def evidence_errors(where: str, evidence: Any) -> Iterator[str]:
             yield f"{where}: {error}"
 
 
+def _derived_value_error(where: str, value: Any, evidence: Any) -> Iterator[str]:
+    """A derived number has to be the result of the calculation shown next to it."""
+    if not isinstance(evidence, dict) or evidence.get("label") != "derived":
+        return
+    calculation = evidence.get("calculation")
+    if not calculation or _calculation_error(calculation):
+        return
+    result = calculation_result(calculation)
+    if value != result:
+        yield f"{where}: is {value}, but its calculation gives {result:g}"
+
+
 def platform_errors(platform: dict[str, Any]) -> Iterator[str]:
     for name, fact in platform["facts"].items():
-        yield from evidence_errors(f"{platform['id']}.{name}", fact.get("evidence"))
+        where = f"{platform['id']}.{name}"
+        yield from evidence_errors(where, fact.get("evidence"))
+        yield from _derived_value_error(where, fact.get("value"), fact.get("evidence"))
     yield from evidence_errors(
         f"{platform['id']}.healthy_samples", platform["healthy_samples"].get("evidence")
     )
@@ -140,6 +154,7 @@ def fault_errors(fault: dict[str, Any], platforms: dict[str, dict]) -> Iterator[
         if not signal.get("shown_by"):
             yield f"{where}: name the command that shows it"
         yield from evidence_errors(where, signal.get("evidence"))
+        yield from _derived_value_error(where, signal.get("value"), signal.get("evidence"))
 
     if "step_sync_ms" in fault:
         yield from evidence_errors(f"{name}.step_sync_ms", fault["step_sync_ms"].get("evidence"))
