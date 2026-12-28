@@ -39,6 +39,7 @@ def report_to_dict(report: TriageReport) -> dict[str, Any]:
                     "message": finding.message,
                     "gpu_index": finding.gpu_index,
                     "bus_id": finding.bus_id,
+                    "steps": finding.steps,
                 }
                 for finding in report.topology.findings
             ],
@@ -92,17 +93,18 @@ def render_human(report: TriageReport) -> str:
     )
     for finding in report.topology.findings:
         lines.append(f"  - [{finding.code}] {finding.message}")
+        lines.extend(f"      {number}. {step}" for number, step in enumerate(finding.steps, 1))
     lines.append("  Rail map (GPU -> expected NIC, link):")
     for rail in report.topology.rail_map:
         lines.append(
-            f"    {rail['gpu']} -> {rail['expected_nic']}  {rail['expected_link']}"
+            f"    {rail['gpu']} -> {rail['expected_nic'] or 'none'}  {rail['expected_link']}"
             + (f"  NUMA {rail['numa']}" if rail.get("numa") is not None else "")
         )
     lines.append("")
     if report.drain_command:
         lines.append("ACTION  drain this node before the next job lands")
         lines.append(report.drain_command)
-    elif any(gpu.recheck for gpu in report.gpus):
+    elif report.topology.status == "WARN" or any(gpu.recheck for gpu in report.gpus):
         lines.append(
             "ACTION  watch the node and take another reading now, before deciding to drain"
         )

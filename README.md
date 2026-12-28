@@ -12,6 +12,7 @@ fixtures/                  nvidia-smi text dumps (lab + healthy baselines)
 src/gpu_triage/
   query_parser.py          TEMPERATURE / POWER / ECC query parser
   topo_parser.py           nvidia-smi topo -m matrix parser
+  pci_parser.py            lspci -D parser and healthy-versus-now comparison
   thermal_ecc.py           HEALTHY | WARN | DRAIN_THERMAL | DRAIN_RMA
   topology.py              NV# mesh + 1:1 PIX GPU-to-NIC rail checks
   engine.py                node verdict + Slurm drain command
@@ -71,6 +72,17 @@ gpu-triage triage \
   --node gpu-h100-r04u12 \
   --query fixtures/healthy_h100_r04u12/nvidia_smi_q_thermal_ecc.txt \
   --topo  fixtures/day1_h100_r04u12/nvidia_smi_topo_degraded.txt
+```
+
+Missing NIC (`topo -m` lists 7 NICs for 8 GPUs). Without the two `lspci` files the verdict is watch. With them, a card that PCIe no longer sees is a drain:
+
+```bash
+gpu-triage triage \
+  --node gpu-h100-r04u12 \
+  --query fixtures/healthy_h100_r04u12/nvidia_smi_q_thermal_ecc.txt \
+  --topo  fixtures/nic_missing_h100_r04u12/nvidia_smi_topo.txt \
+  --pci   fixtures/nic_missing_h100_r04u12/lspci_nic_gone.txt \
+  --pci-baseline fixtures/nic_missing_h100_r04u12/lspci_healthy.txt
 ```
 
 ## Sample output
