@@ -38,7 +38,7 @@ HW_POWER_BRAKE_STEPS = {
     ),
     "actions": [
         "Check PSU redundancy and that every PSU in the shelf is online.",
-        "Inspect PDB rails and Bianca supply voltage for droop during the brake window.",
+        "Inspect PDB rails and GPU board supply voltage for droop during the brake window.",
         "Pull BMC SEL for OCP, rail droop, and PWR_BRK# assertions around the incident timestamps.",
         "Capture `nvidia-smi -q -d PERFORMANCE,POWER` and the raw throttle bitmask before reseating PSUs.",
     ],
@@ -77,7 +77,7 @@ SLOW_CLOCK_UNKNOWN_STEPS = {
 
 THERMAL_SLOWDOWN_STEPS = {
     "summary": (
-        "THERMAL_SLOWDOWN is a cooling or airflow clamp. Do not RMA the GPU "
+        "THERMAL_SLOWDOWN is a throttle state caused by cooling or airflow. Do not RMA the GPU "
         "until air-cooled or liquid-cooled checks fail."
     ),
     "air_cooled_h100_h200": [
@@ -96,7 +96,7 @@ THERMAL_SLOWDOWN_STEPS = {
 
 SW_POWER_CAP_STEPS = {
     "summary": (
-        "SW_POWER_CAP is a software or rack power-cap clamp, not a GPU thermal failure."
+        "SW_POWER_CAP is a throttle state from a software or rack power cap, not a GPU thermal failure."
     ),
     "actions": [
         "Check Fleet Power Manager and Redfish PowerLimit logs for a rack or job cap.",

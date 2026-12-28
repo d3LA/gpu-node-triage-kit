@@ -166,7 +166,7 @@ def test_hw_power_brake_window(hw_power_brake_csv: str) -> None:
     steps = report.triage_steps["HW_POWER_BRAKE"]
     joined = " ".join(steps["actions"])
     assert "PSU redundancy" in joined
-    assert "Bianca" in joined
+    assert "GPU board supply voltage" in joined
     assert "BMC SEL" in joined
 
 

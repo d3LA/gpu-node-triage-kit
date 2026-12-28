@@ -4,7 +4,7 @@ Day 1 lab node: `gpu-h100-r04u12`, 8x NVIDIA H100 80GB HBM3 SXM5, driver 550.90.
 
 This module answers the first bridge-call questions:
 
-1. Is any GPU in thermal slowdown, and is the clamp software or hardware?
+1. Is any GPU in thermal slowdown, and is the throttle state software or hardware?
 2. Is any GPU showing uncorrectable HBM ECC or a row-remap failure?
 3. Is the NVLink mesh still `NV18` all-to-all?
 4. Is each GPU still `PIX` to its rail-aligned InfiniBand HCA (`GPU0<->NIC0` … `GPU7<->NIC7`)?
