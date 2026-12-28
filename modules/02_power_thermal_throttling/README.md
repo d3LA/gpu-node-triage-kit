@@ -50,9 +50,10 @@ power: 700 * 103.59 / 250 = 290 W
 | `THERMAL_SLOWDOWN` | Bit `0x20` or `0x40` / `Thermal_Slowdown`, or GPU temp >= slowdown threshold while SM clock drops and power falls well below the limit | Cooling or airflow clamp | Do not RMA the GPU. Air-cooled H100/H200: `ipmitool sdr type Fan`, intake, TIM/heatsink. Liquid-cooled GB200/GB300: inlet/outlet delta-T, cold-plate sensors, QD seating, CDU flow |
 | `SW_POWER_CAP` | Bit `0x04` / `SW_Power_Cap`, or a cool GPU hugging >=95% of a reduced power limit with a reduced SM clock | Software or rack power cap | Fleet Power Manager / Redfish `PowerLimit` logs, Slurm job power profile (`nvidia-smi -pl`), PSU/PDB shelf policy |
 | `HW_SLOWDOWN_UNKNOWN` | Bit `0x08` with no `0x20`, `0x40` or `0x80` | The hardware cut the clocks and no bit names the cause. It can be a short power spike or a harmless clock change | Fewer than 3 readings in a row: watch. 3 or more: drain, then BMC SEL, cold boot, re-seat and swap test, one at a time. The threshold is `inferred` |
+| `SLOW_CLOCK_UNKNOWN` | Mask `0x0`, SM clock below half of the baseline and a GPU that is busy or has no load reading | The GPU is slow and no flag explains it | See the decision below |
 | `HEALTHY` | None of the above | No active throttling | Keep |
 
-`HW_POWER_BRAKE` outranks `HW_SLOWDOWN_UNKNOWN`, which outranks thermal slowdown, which outranks a software power cap. Contiguous minutes of the same class collapse into one incident window with start/end minutes, peak temp, min SM clock, and estimated step-time straggler slowdown:
+`HW_POWER_BRAKE` outranks `HW_SLOWDOWN_UNKNOWN`, which outranks `SLOW_CLOCK_UNKNOWN`, which outranks thermal slowdown, which outranks a software power cap. Contiguous minutes of the same class collapse into one incident window with start/end minutes, peak temp, min SM clock, and estimated step-time straggler slowdown:
 
 ```
 slowdown % = (baseline_clock - min_sm_clock) / baseline_clock * 100
@@ -61,6 +62,27 @@ slowdown % = (baseline_clock - min_sm_clock) / baseline_clock * 100
 On the 60-minute fixture the thermal window drops 1980 -> 1395 MHz, about **29.55%**. A distributed step waits on the slowest rank, so that clock clamp is the straggler tax.
 
 The parser also accepts raw `nvidia-smi --query-gpu=timestamp,temperature.gpu,power.draw,power.limit,clocks.sm,clocks_throttle_reasons.active --format=csv` headers, including unit suffixes such as `power.draw [W]`.
+
+### A slow clock with no flag
+
+```
+clock below half speed, mask 0x0
+   |-- load below 50% ---------> HEALTHY, an idle GPU slows down
+   |-- no load reading --------> WATCH, capture again with utilization.gpu
+   '-- load 50% or more
+        |-- 1 or 2 in a row ---> WATCH
+        '-- 3 or more in a row -> DRAIN
+```
+
+The idle flag (`0x01`) and the applications clocks flag (`0x02`) also count as healthy, because they explain the slow clock.
+
+| Claim | Label | Source |
+| --- | --- | --- |
+| A GPU can run slow under load with no flag set | Reported by owners, not by NVIDIA | [DGX Spark thread](https://forums.developer.nvidia.com/t/investigating-513mhz-cap-for-gpu/361296): 507 MHz at 96% utilization |
+| Half speed, 50% load and 3 readings | `inferred` | Lab judgment. NVIDIA does not publish these limits |
+| `0x02` is no longer used, so a clock locked with `nvidia-smi -lgc` may show no flag | `inferred` | [nvml.h](https://github.com/NVIDIA/go-nvml/blob/main/gen/nvml/nvml.h) marks `0x02` as no longer used. It does not say what a locked clock reports |
+
+`utilization.gpu` is the share of time that any work was running on the GPU. It does not say how hard the GPU was working.
 
 ## CLI
 
@@ -72,10 +94,10 @@ gpu-triage throttle fixtures/day2_throttle/hw_power_brake.csv --slowdown-temp 85
 
 Exit `0` is HEALTHY, `1` is INCIDENT, `2` is a parse or usage error.
 
-Capture live telemetry:
+Capture live telemetry from one GPU. Without `-i`, `nvidia-smi` prints every GPU in turn and "3 readings in a row" would count different GPUs. The kit refuses a file whose `index` column shows more than one GPU. It cannot detect the mix without that column.
 
 ```bash
-nvidia-smi --query-gpu=timestamp,temperature.gpu,temperature.memory,power.draw,power.limit,clocks.sm,clocks_throttle_reasons.active \
-  --format=csv -l 60 > /tmp/gpu_telemetry.csv
-gpu-triage throttle /tmp/gpu_telemetry.csv
+nvidia-smi -i 3 --query-gpu=timestamp,index,utilization.gpu,temperature.gpu,temperature.memory,power.draw,power.limit,clocks.sm,clocks_throttle_reasons.active \
+  --format=csv -l 60 > /tmp/gpu3_telemetry.csv
+gpu-triage throttle /tmp/gpu3_telemetry.csv
 ```

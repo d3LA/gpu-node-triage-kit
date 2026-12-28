@@ -5,7 +5,12 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from gpu_triage.models import ThrottleClass, ThrottleReport
+from gpu_triage.models import THROTTLE_RANK, ThrottleClass, ThrottleReport
+
+UNKNOWN_CAUSE_NAMES = {
+    ThrottleClass.HW_SLOWDOWN_UNKNOWN: "hardware slowdown",
+    ThrottleClass.SLOW_CLOCK_UNKNOWN: "slow clock",
+}
 
 
 def throttle_report_to_dict(report: ThrottleReport) -> dict[str, Any]:
@@ -49,6 +54,7 @@ def throttle_report_to_dict(report: ThrottleReport) -> dict[str, Any]:
                 "power_draw_w": sample.row.power_draw_w,
                 "power_limit_w": sample.row.power_limit_w,
                 "clocks_sm_mhz": sample.row.clocks_sm_mhz,
+                "utilization_gpu_pct": sample.row.utilization_gpu_pct,
                 "clocks_throttle_reasons_active": sample.row.clocks_throttle_reasons_active,
                 "throttle_mask": sample.row.throttle_mask,
                 "reasons": sample.reasons,
@@ -97,7 +103,8 @@ def render_throttle_human(report: ThrottleReport) -> str:
         f"SW_POWER_CAP={counts.get('SW_POWER_CAP', 0)}  "
         f"THERMAL_SLOWDOWN={counts.get('THERMAL_SLOWDOWN', 0)}  "
         f"HW_POWER_BRAKE={counts.get('HW_POWER_BRAKE', 0)}  "
-        f"HW_SLOWDOWN_UNKNOWN={counts.get('HW_SLOWDOWN_UNKNOWN', 0)}"
+        f"HW_SLOWDOWN_UNKNOWN={counts.get('HW_SLOWDOWN_UNKNOWN', 0)}  "
+        f"SLOW_CLOCK_UNKNOWN={counts.get('SLOW_CLOCK_UNKNOWN', 0)}"
     )
     lines.append("")
     lines.append("INCIDENT WINDOWS")
@@ -119,6 +126,7 @@ def render_throttle_human(report: ThrottleReport) -> str:
     order = [
         ThrottleClass.HW_POWER_BRAKE.value,
         ThrottleClass.HW_SLOWDOWN_UNKNOWN.value,
+        ThrottleClass.SLOW_CLOCK_UNKNOWN.value,
         ThrottleClass.THERMAL_SLOWDOWN.value,
         ThrottleClass.SW_POWER_CAP.value,
         ThrottleClass.HEALTHY.value,
@@ -133,11 +141,11 @@ def render_throttle_human(report: ThrottleReport) -> str:
             "ACTION  treat this as a PSU/PDB/CPLD PWR_BRK# emergency; "
             "check redundancy, rails, and BMC SEL"
         )
-    elif report.worst_classification == ThrottleClass.HW_SLOWDOWN_UNKNOWN:
-        if any(window.action == "DRAIN" for window in report.incident_windows):
-            lines.append(
-                "ACTION  drain the node; the hardware slowdown persisted and its cause is unknown"
-            )
+    elif report.worst_classification in UNKNOWN_CAUSE_NAMES:
+        drained = [w.classification for w in report.incident_windows if w.action == "DRAIN"]
+        if drained:
+            name = UNKNOWN_CAUSE_NAMES[max(drained, key=THROTTLE_RANK.__getitem__)]
+            lines.append(f"ACTION  drain the node; the {name} persisted and its cause is unknown")
         else:
             lines.append(
                 "ACTION  watch the node; take more readings to see whether the slowdown clears"

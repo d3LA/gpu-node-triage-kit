@@ -23,6 +23,14 @@ SW_POWER_CAP_BIT = 0x04
 # inferred: the maintainer's floor judgment. NVIDIA does not publish a threshold.
 HW_SLOWDOWN_DRAIN_READINGS = 3
 
+# documented: nvml.h, group nvmlClocksEventReasons.
+GPU_IDLE_BIT = 0x01
+APPLICATIONS_CLOCKS_BIT = 0x02
+# inferred: the maintainer's floor judgment. NVIDIA does not publish these limits.
+SLOW_CLOCK_RATIO = 0.5
+BUSY_LOAD_PCT = 50
+SLOW_CLOCK_DRAIN_READINGS = 3
+
 HW_POWER_BRAKE_STEPS = {
     "summary": (
         "HW_POWER_BRAKE is an emergency PSU/PDB/CPLD PWR_BRK# event "
@@ -48,6 +56,22 @@ HW_SLOWDOWN_UNKNOWN_STEPS = {
         "If it returns, re-seat the GPU and check again. Change one thing at a time.",
         "If it still returns, swap in a known-good GPU. A fault that follows the GPU points to the "
         "GPU. A fault that stays with the slot points to the baseboard or power path.",
+    ],
+}
+
+SLOW_CLOCK_UNKNOWN_STEPS = {
+    "summary": (
+        "SLOW_CLOCK_UNKNOWN means the clock is below half speed and no flag explains it. "
+        "The GPU does not know why it is slow, or it is not telling you."
+    ),
+    "actions": [
+        "Check whether someone locked the clock with `nvidia-smi -lgc`. A lock may not show a flag.",
+        "Compare the other GPUs in the node. One slow GPU points to that GPU or its slot. "
+        "All of them slow points to node power or settings.",
+        "Pull the BMC SEL and power sensors and look for a power event at the incident timestamps.",
+        "DRAIN: cold boot the drained node, then check the clock under load.",
+        "If it returns, re-seat the GPU and check again. Change one thing at a time.",
+        "If it still returns, swap in a known-good GPU and see whether the fault follows the GPU.",
     ],
 }
 
@@ -92,6 +116,20 @@ def hw_slowdown_action(readings: int) -> str:
     """Return "WATCH" or "DRAIN" for a run of HW_SLOWDOWN_UNKNOWN readings in a row."""
     if readings >= HW_SLOWDOWN_DRAIN_READINGS:
         return "DRAIN"
+    return "WATCH"
+
+
+def _is_busy(row: TelemetryRow) -> bool:
+    return row.utilization_gpu_pct is not None and row.utilization_gpu_pct >= BUSY_LOAD_PCT
+
+
+def slow_clock_action(samples: list[ClassifiedSample]) -> str:
+    """Return "DRAIN" once enough busy readings in a row are slow, otherwise "WATCH"."""
+    streak = 0
+    for sample in samples:
+        streak = streak + 1 if _is_busy(sample.row) else 0
+        if streak >= SLOW_CLOCK_DRAIN_READINGS:
+            return "DRAIN"
     return "WATCH"
 
 
@@ -176,6 +214,18 @@ def classify_sample(
             f"SM clock {row.clocks_sm_mhz} MHz dropped from baseline {baseline_clock_mhz} MHz"
         )
 
+    elif mask == 0 and row.clocks_sm_mhz < SLOW_CLOCK_RATIO * baseline_clock_mhz:
+        flags = row.clocks_throttle_reasons_active or "not reported"
+        slow = f"SM clock {row.clocks_sm_mhz} MHz is below half of {baseline_clock_mhz} MHz"
+        if row.utilization_gpu_pct is None:
+            classification = ThrottleClass.SLOW_CLOCK_UNKNOWN
+            reasons.append(f"{slow} and no flag explains it (throttle reasons {flags})")
+            reasons.append("No GPU load reading; capture again with utilization.gpu")
+        elif _is_busy(row):
+            classification = ThrottleClass.SLOW_CLOCK_UNKNOWN
+            reasons.append(f"{slow} and no flag explains it (throttle reasons {flags})")
+            reasons.append(f"GPU is busy, at or above {BUSY_LOAD_PCT}% load")
+
     if classification == ThrottleClass.HEALTHY:
         reasons.append("No active power or thermal throttling")
 
@@ -224,6 +274,8 @@ def group_incident_windows(
         action = None
         if first.classification == ThrottleClass.HW_SLOWDOWN_UNKNOWN:
             action = hw_slowdown_action(duration)
+        elif first.classification == ThrottleClass.SLOW_CLOCK_UNKNOWN:
+            action = slow_clock_action(current)
         windows.append(
             IncidentWindow(
                 classification=first.classification,
@@ -274,6 +326,8 @@ def _triage_steps_for(windows: list[IncidentWindow]) -> dict[str, object]:
         steps[ThrottleClass.HW_POWER_BRAKE.value] = HW_POWER_BRAKE_STEPS
     if ThrottleClass.HW_SLOWDOWN_UNKNOWN in present:
         steps[ThrottleClass.HW_SLOWDOWN_UNKNOWN.value] = HW_SLOWDOWN_UNKNOWN_STEPS
+    if ThrottleClass.SLOW_CLOCK_UNKNOWN in present:
+        steps[ThrottleClass.SLOW_CLOCK_UNKNOWN.value] = SLOW_CLOCK_UNKNOWN_STEPS
     if ThrottleClass.THERMAL_SLOWDOWN in present:
         steps[ThrottleClass.THERMAL_SLOWDOWN.value] = THERMAL_SLOWDOWN_STEPS
     if ThrottleClass.SW_POWER_CAP in present:
