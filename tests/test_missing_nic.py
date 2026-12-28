@@ -18,6 +18,35 @@ from gpu_triage.topology import classify_topology
 
 GONE = "0000:5e:00.0"
 
+# documented: Dell's own lists from an XE server before and after a BIOS update.
+# On the XE9680 the addresses change with BIOS 2.4.4.
+# https://www.dell.com/support/kbdoc/en-us/000377022/poweredge-xe-16g-servers
+CX6 = "Ethernet controller: Mellanox Technologies MT2892 Family [ConnectX-6 Dx]"
+CX7 = "Ethernet controller: Mellanox Technologies MT2910 Family [ConnectX-7]"
+BCM = (
+    "Ethernet controller: Broadcom Inc. and subsidiaries NetXtreme BCM5720 Gigabit Ethernet PCIe"
+)
+DELL_BEFORE = f"""\
+01:00.0 {BCM}
+01:00.1 {BCM}
+2a:00.0 {CX6}
+2a:00.1 {CX6}
+54:00.0 {CX7}
+67:00.0 {CX7}
+d1:00.0 {CX7}
+e3:00.0 {CX7}
+"""
+DELL_AFTER = f"""\
+01:00.0 {BCM}
+01:00.1 {BCM}
+27:00.0 {CX6}
+27:00.1 {CX6}
+4d:00.0 {CX7}
+5e:00.0 {CX7}
+ca:00.0 {CX7}
+da:00.0 {CX7}
+"""
+
 
 @pytest.fixture
 def nic_dir() -> Path:
@@ -178,8 +207,76 @@ def test_no_nics_at_all_is_not_a_pass(healthy_topo: str) -> None:
 def test_lspci_without_a_domain_matches_one_with_it(healthy_pci: str) -> None:
     short = healthy_pci.replace("0000:", "")
     check = compare_nics(parse_lspci(healthy_pci), parse_lspci(short))
-    assert check.gone == []
+    assert check.missing == []
+    assert check.lost == 0
     assert check.moved is False
+
+
+def test_bios_update_that_moves_every_card_loses_none(renumbered: str) -> None:
+    check = compare_nics(parse_lspci(DELL_BEFORE), parse_lspci(DELL_AFTER))
+    assert (check.lost, check.moved) == (0, True)
+    finding = classify_topology(parse_topo(renumbered), check).findings[0]
+    assert (finding.code, finding.severity) == ("NIC_MISSING", "WARN")
+    assert "healthy copy is out of date" in finding.message
+    assert "PCIe still sees every card" not in " ".join(finding.steps)
+
+
+def test_card_that_dies_after_the_bios_update_is_a_drain_without_an_address(
+    renumbered: str,
+) -> None:
+    """The old copy holds four ConnectX-7 addresses that no longer mean anything."""
+    now = "".join(line for line in DELL_AFTER.splitlines(True) if not line.startswith("da:"))
+    check = compare_nics(parse_lspci(DELL_BEFORE), parse_lspci(now))
+    assert check.lost == 1
+    finding = classify_topology(parse_topo(renumbered), check).findings[0]
+    assert (finding.code, finding.severity) == ("NIC_OFF_PCIE", "FAIL")
+    assert finding.bus_id is None
+    assert "healthy copy is out of date" in finding.message
+    for old in ("2a:00", "54:00", "67:00", "d1:00", "e3:00"):
+        assert old not in finding.message
+
+
+def test_added_card_does_not_hide_a_dead_one(renumbered: str, nic_dir: Path) -> None:
+    """A 10G card went in after the healthy copy was saved, then a ConnectX-7 died."""
+    healthy = parse_lspci((nic_dir / "lspci_healthy.txt").read_text(encoding="utf-8"))
+    now = parse_lspci((nic_dir / "lspci_card_added_nic_gone.txt").read_text(encoding="utf-8"))
+    assert len(healthy) == len(now)
+    result = classify_topology(parse_topo(renumbered), compare_nics(healthy, now))
+    assert result.status == "FAIL"
+    assert result.findings[0].bus_id == GONE
+
+
+def test_same_model_at_a_new_address_is_not_called_healthy(
+    renumbered: str, healthy_pci: str
+) -> None:
+    """One ConnectX-7 gone and one new: a card that moved, or a dead one and a new one."""
+    now = healthy_pci.replace("0000:5e:", "0000:5d:")
+    check = compare_nics(parse_lspci(healthy_pci), parse_lspci(now))
+    finding = classify_topology(parse_topo(renumbered), check).findings[0]
+    assert finding.severity == "WARN"
+    assert "slot map" in " ".join(finding.steps)
+    assert "PCIe still sees every card" not in " ".join(finding.steps)
+
+
+def test_a_tech_is_told_to_confirm_the_slot_before_pulling_a_card(
+    renumbered: str, healthy_pci: str, gone_pci: str
+) -> None:
+    check = compare_nics(parse_lspci(healthy_pci), parse_lspci(gone_pci))
+    steps = classify_topology(parse_topo(renumbered), check).findings[0].steps
+    confirm = next(i for i, step in enumerate(steps) if "slot map" in step)
+    reseat = next(i for i, step in enumerate(steps) if step.startswith("Reseat"))
+    assert confirm < reseat
+    assert "BIOS update" in steps[confirm]
+
+
+def test_new_card_names_in_lspci_do_not_look_like_lost_cards(healthy_pci: str) -> None:
+    """The name comes from a database on the server, so an update can rename every card."""
+    old_names = healthy_pci.replace("MT2910 Family [ConnectX-7]", "Device 1021")
+    assert compare_nics(parse_lspci(old_names), parse_lspci(healthy_pci)).lost == 0
+    now = "".join(line for line in healthy_pci.splitlines(True) if not line.startswith(GONE))
+    check = compare_nics(parse_lspci(old_names), parse_lspci(now))
+    assert [nic.address for nic in check.missing] == [GONE]
+    assert check.lost == 1
 
 
 def test_text_that_is_not_lspci_is_refused() -> None:

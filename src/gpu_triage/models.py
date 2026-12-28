@@ -84,9 +84,14 @@ class PciNic:
 
 @dataclass
 class NicCheck:
-    """Network cards that PCIe had when the node was healthy and does not have now."""
+    """What changed on PCIe since the healthy copy was saved.
 
-    gone: list[PciNic]
+    missing: lost cards whose old address can still be trusted.
+    lost: how many are lost in total, including any that cannot be named.
+    moved: a model sits at new addresses, so the healthy copy is out of date.
+    """
+
+    missing: list[PciNic]
     lost: int
     moved: bool
 

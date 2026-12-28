@@ -95,17 +95,40 @@ fewer NICs than GPUs in topo -m
 does lspci still see every card?
         |-- not checked yet --> WATCH  NIC_MISSING    read dmesg and the SEL, save lspci -D
         |-- yes --------------> WATCH  NIC_MISSING    driver or firmware
+        |-- same count, but
+        |   at new addresses -> WATCH  NIC_MISSING    the healthy copy is out of date
         '-- no ---------------> DRAIN  NIC_OFF_PCIE   card, riser, slot or PCIe switch
 ```
 
-Once drained, work from the least to the most impact, one part at a time, and run `lspci` after each step: reseat the card, reseat the riser or internal cable, swap in a known good card, then suspect the slot or the PCIe switch.
+Once drained, work from the least to the most impact, one part at a time, and run `lspci` after each step: confirm the slot, reseat the card, reseat the riser or internal cable, swap in a known good card, then suspect the slot or the PCIe switch.
 
 **Which card is it?** The kit does not trust NIC numbers here. They follow the order the system found the cards in, so when NIC 3 disappears NIC 4 can become the new NIC 3 (`inferred`). It uses two things instead:
 
 - **The `PIX` links.** The GPU with no `PIX` NIC is the one that lost its card.
 - **The PCIe address**, such as `0000:5e:00.0`. The kit compares `lspci -D` from now with a copy saved while the compute node was healthy.
 
-Bus numbers can move too, for example when a card with its own PCIe bridge is added or removed (`inferred`). If a new address appears, the kit says so and points to the server's slot map without naming a card.
+### When the healthy copy is out of date
+
+PCIe addresses can move too. Dell documents it on the XE9680, an 8-GPU HGX server: BIOS 2.4.4 changes the addresses on purpose. The addresses are from Dell's example for its XE servers (`documented`, [Dell 000377022](https://www.dell.com/support/kbdoc/en-us/000377022/poweredge-xe-16g-servers)). Pairing each old address with a new one follows the order of Dell's lists (`inferred`):
+
+| Card | Before the BIOS update | After |
+| --- | --- | --- |
+| ConnectX-6 Dx | `2a:00.0` | `27:00.0` |
+| ConnectX-7 | `54:00.0` | `4d:00.0` |
+| ConnectX-7 | `67:00.0` | `5e:00.0` |
+| ConnectX-7 | `d1:00.0` | `ca:00.0` |
+| ConnectX-7 | `e3:00.0` | `da:00.0` |
+
+A ConnectX-7 that fails after the update cannot be found with the old list, and a tech who trusts it can pull the wrong card. So the kit compares model by model:
+
+| What happened since the healthy copy | What the kit says |
+| --- | --- |
+| BIOS update, no card lost | Watch. The healthy copy is out of date |
+| BIOS update, then a ConnectX-7 dies | Drain, without naming an address |
+| A 10G card was added, then a ConnectX-7 dies | Drain, naming the ConnectX-7. The new card does not hide it |
+| One ConnectX-7 gone and one at a new address | Watch. It moved, or one died and another was added |
+
+The kit cannot catch every case. If one NIC was moved to another slot, no new copy was saved and that NIC then dies, the kit names its old address. Save a new copy after every BIOS update, part swap or slot move, and confirm the slot before pulling a card.
 
 | Claim | Label | Source |
 | --- | --- | --- |
@@ -127,7 +150,7 @@ The kit reads one snapshot, so it does not count checks in a row.
 | `fixtures/day1_h100_r04u12/nvidia_smi_topo.txt` | Healthy `NV18` + `PIX` rails |
 | `fixtures/day1_h100_r04u12/nvidia_smi_topo_degraded.txt` | NIC 3 in the wrong slot, so `GPU3<->NIC3` reads `NODE` |
 | `fixtures/day1_h100_r04u12/nvidia_smi_topo_nvlink_down.txt` | `GPU2<->GPU6` falls from `NV18` to `SYS` |
-| `fixtures/nic_missing_h100_r04u12/` | Synthetic. `topo -m` without GPU 3's NIC and the other NICs renumbered, plus `lspci -D` from before and after |
+| `fixtures/nic_missing_h100_r04u12/` | Synthetic. `topo -m` without GPU 3's NIC and the other NICs renumbered, plus `lspci -D` from before, after, and after with a new card added |
 | `fixtures/healthy_h100_r04u12/` | All-healthy query, summary, and topology |
 | `fixtures/warn_h100_r04u12/` | GPU 2 WARN: 84 C, correctable ECC, SW Power Cap |
 
@@ -139,7 +162,7 @@ nvidia-smi topo -m > /tmp/nvidia_smi_topo.txt
 gpu-triage triage --node "$(hostname -s)" --query /tmp/nvidia_smi_q_thermal_ecc.txt --topo /tmp/nvidia_smi_topo.txt
 ```
 
-Save the network cards once while the compute node is healthy, so there is something to compare with later:
+Save the network cards while the compute node is healthy, and again after every BIOS update, part swap or slot move:
 
 ```bash
 lspci -D > lspci_healthy.txt

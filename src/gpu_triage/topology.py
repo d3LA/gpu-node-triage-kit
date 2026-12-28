@@ -20,8 +20,16 @@ CHECK_SOFTWARE_STEPS = [
     "PCIe still sees every card, so check the NIC driver and firmware: `dmesg | grep mlx5`",
     "Drain first if the fix would interrupt running jobs, such as a driver reload.",
 ]
+OUT_OF_DATE_STEPS = [
+    "Find out what changed since the healthy copy was saved, such as a BIOS update, a part swap "
+    "or a new card.",
+    "Check every rail NIC against the server's slot map.",
+    "If every card is there, check the NIC driver and firmware, then save a new healthy copy.",
+]
 PHYSICAL_STEPS = [
     "Save `dmesg` and the BMC SEL before powering off.",
+    "Confirm the slot before pulling a card: match the PCIe address to the server's slot map, and "
+    "check that the healthy copy is newer than the last BIOS update or part swap.",
     "Reseat the card, then the riser or internal cable. Do one part at a time and run `lspci` "
     "after each.",
     "Swap in a known good card.",
@@ -43,19 +51,23 @@ def _missing_nic_finding(matrix: TopoMatrix, no_pix: list[str], pci: NicCheck | 
 
     if pci is None:
         return Finding("NIC_MISSING", "WARN", message, gpu_index, steps=CHECK_PCIE_STEPS)
+    out_of_date = "the healthy copy is out of date because cards sit at new addresses"
+    if not pci.lost and pci.moved:
+        message += f"; no card is lost, but {out_of_date}"
+        return Finding("NIC_MISSING", "WARN", message, gpu_index, steps=OUT_OF_DATE_STEPS)
     if not pci.lost:
         return Finding("NIC_MISSING", "WARN", message, gpu_index, steps=CHECK_SOFTWARE_STEPS)
 
     bus_id = None
-    if pci.moved:
-        message += (
-            f"; PCIe lost {pci.lost} network card(s) and the bus numbers moved, so find the "
-            "card with the server's slot map"
-        )
-    else:
-        cards = ", ".join(f"{nic.address} ({nic.name})" for nic in pci.gone)
+    if pci.lost == len(pci.missing):
+        cards = ", ".join(f"{nic.address} ({nic.name})" for nic in pci.missing)
         message += f"; PCIe no longer sees {cards}"
-        bus_id = pci.gone[0].address if len(pci.gone) == 1 else None
+        bus_id = pci.missing[0].address if len(pci.missing) == 1 else None
+    else:
+        message += (
+            f"; PCIe lost {pci.lost} network card(s), but {out_of_date}, so find the card with "
+            "the server's slot map"
+        )
     return Finding("NIC_OFF_PCIE", "FAIL", message, gpu_index, bus_id, steps=PHYSICAL_STEPS)
 
 
