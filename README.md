@@ -7,7 +7,8 @@ The kit turns raw `nvidia-smi` dumps into an on-call decision: keep the node, wa
 ## Architecture
 
 ```
-fixtures/                  raw nvidia-smi text dumps (lab + healthy baselines)
+faults/                    one definition per fault, with a source or label on every number
+fixtures/                  nvidia-smi text dumps (lab + healthy baselines)
 src/gpu_triage/
   query_parser.py          TEMPERATURE / POWER / ECC query parser
   topo_parser.py           nvidia-smi topo -m matrix parser
@@ -19,6 +20,7 @@ src/gpu_triage/
   throttle.py              HEALTHY | SW_POWER_CAP | THERMAL_SLOWDOWN | HW_SLOWDOWN_UNKNOWN | HW_POWER_BRAKE
   throttle_report.py       throttle text and --json
   cli.py                   gpu-triage entry point
+  faultlib/                fault schema, hardware rules and output generator
 modules/01_h100_node_triage/         operator notes for the Day 1 faults
 modules/02_power_thermal_throttling/ operator notes for Day 2 throttle windows
 tests/                     pytest coverage for parsers, classification, CLI
@@ -127,7 +129,7 @@ straggler_slowdown=29.55%  HEALTHY=35  SW_POWER_CAP=10  THERMAL_SLOWDOWN=15  HW_
 INCIDENT WINDOWS
   min 20-34  THERMAL_SLOWDOWN  peak=84 C  min_clock=1395 MHz  slowdown=29.55%
     - SW_Thermal_Slowdown active
-    - throttle reasons SW_Thermal_Slowdown (0x0000000000000020)
+    - throttle reasons 0x0000000000000020
   min 45-54  SW_POWER_CAP  peak=55 C  min_clock=1605 MHz  slowdown=18.94%
     - SW_Power_Cap asserted (mask 0x4); software/rack power cap
 
@@ -160,9 +162,17 @@ ACTION  do not RMA the GPU; run the air-cooled or liquid-cooled checks above
 | --- | --- | --- | --- |
 | `THERMAL_SLOWDOWN` | Bit `0x20` or `0x40` / `Thermal_Slowdown`, or temp >= slowdown with falling clocks and power well below the limit | 84 C, 488 W / 700 W, 1395 MHz | Do not RMA the GPU. Air-cooled H100/H200: fans, intake, TIM/heatsink. Liquid-cooled GB200/GB300: delta-T, cold plate, QD, CDU flow |
 | `SW_POWER_CAP` | Mask `0x04` / `SW_Power_Cap`, or a cool GPU hugging >=95% of a reduced limit with reduced SM clock | 55 C, 498 W / 500 W, 1605 MHz | Fleet Power Manager / Redfish `PowerLimit`, Slurm `nvidia-smi -pl`, PSU/PDB shelf policy |
-| `HW_POWER_BRAKE` | Bit `0x80` / `HW_Power_Brake` (mask `0x88` with HW Slowdown) | Clocks collapse while `PWR_BRK#` is asserted | PSU redundancy, PDB / Bianca rails, BMC SEL for OCP or rail droop |
+| `HW_POWER_BRAKE` | Bit `0x80` / `HW_Power_Brake` (mask `0x88` with HW Slowdown) | 62 C, 290 W / 700 W, 450 MHz ([`inferred`](modules/02_power_thermal_throttling/README.md#where-the-power-brake-numbers-come-from)) | PSU redundancy, PDB / Bianca rails, BMC SEL for OCP or rail droop |
 | `HW_SLOWDOWN_UNKNOWN` | Bit `0x08` with no `0x20`, `0x40` or `0x80` | Clocks cut by a factor of 2 or more with no cause named | Watch below 3 readings in a row, drain at 3 or more. BMC SEL, cold boot, re-seat, then swap test |
 | `HEALTHY` | No active throttle bits or heuristic match | ~61 C, ~670 W / 700 W, 1980 MHz | Keep |
+
+## Fault library
+
+Each fault is defined once in [`faults/`](faults/README.md). The kit generates sample output from it, then has to reach the right verdict from that output alone.
+
+```bash
+python -m gpu_triage.faultlib check
+```
 
 ## Tests
 

@@ -1,0 +1,117 @@
+{
+  "id": "thermal_slowdown",
+  "title": "One GPU overheats and software slows it down",
+  "platform": "hgx_h100_sxm5",
+  "kind": "telemetry",
+  "samples": 15,
+  "origin": {
+    "scope": "gpu",
+    "part": "GPU cooling path: airflow, heatsink or thermal interface",
+    "evidence": {
+      "label": "inferred",
+      "note": "The flag proves the GPU is too warm. It does not say which cooling part failed."
+    }
+  },
+  "signals": [
+    {
+      "field": "event_reasons",
+      "value": [
+        "SW_THERMAL_SLOWDOWN"
+      ],
+      "shown_by": "nvidia-smi --query-gpu=timestamp,temperature.gpu,power.draw,power.limit,clocks.sm,clocks_throttle_reasons.active --format=csv",
+      "evidence": {
+        "label": "documented",
+        "sources": [
+          "https://docs.nvidia.com/deploy/nvml-api/620/api/group__nvmlClocksEventReasons.html",
+          "https://docs.nvidia.com/deploy/nvidia-smi/index.html"
+        ],
+        "note": "Software lowers the clocks to keep the GPU at or below its maximum operating temperature."
+      }
+    },
+    {
+      "field": "temperature_gpu_c",
+      "value": 84,
+      "shown_by": "nvidia-smi --query-gpu=timestamp,temperature.gpu,power.draw,power.limit,clocks.sm,clocks_throttle_reasons.active --format=csv",
+      "evidence": {
+        "label": "synthetic",
+        "note": "Above the 83 C maximum operating line and below the 85 C hardware slowdown line."
+      }
+    },
+    {
+      "field": "clocks_sm_mhz",
+      "start": 1680,
+      "end": 1395,
+      "shown_by": "nvidia-smi --query-gpu=timestamp,temperature.gpu,power.draw,power.limit,clocks.sm,clocks_throttle_reasons.active --format=csv",
+      "evidence": {
+        "label": "synthetic",
+        "note": "A gradual software cut of less than half, so no hardware slowdown bit is set."
+      }
+    },
+    {
+      "field": "power_draw_w",
+      "start": 612.0,
+      "end": 488.0,
+      "shown_by": "nvidia-smi --query-gpu=timestamp,temperature.gpu,power.draw,power.limit,clocks.sm,clocks_throttle_reasons.active --format=csv",
+      "evidence": {
+        "label": "synthetic",
+        "note": "Power falls with the clock."
+      }
+    },
+    {
+      "field": "power_limit_w",
+      "value": 700.0,
+      "shown_by": "nvidia-smi --query-gpu=timestamp,temperature.gpu,power.draw,power.limit,clocks.sm,clocks_throttle_reasons.active --format=csv",
+      "evidence": {
+        "label": "documented",
+        "sources": [
+          "https://www.nvidia.com/en-us/data-center/h100/"
+        ]
+      }
+    }
+  ],
+  "layers": {
+    "L0": {
+      "effect": "The GPU die is above its maximum operating temperature.",
+      "evidence": {
+        "label": "synthetic",
+        "note": "84 C against the lab line of 83 C."
+      }
+    },
+    "L1": {
+      "effect": "nvidia-smi shows SW Thermal Slowdown and the SM clock falls 29.55% to 1395 MHz.",
+      "evidence": {
+        "label": "synthetic",
+        "note": "Calculated from the lab clocks.",
+        "calculation": "(1980 - 1395) / 1980 * 100 = 29.55"
+      }
+    },
+    "L2": {
+      "effect": "No fabric change. NVLink and the NIC rails keep their healthy readings.",
+      "evidence": {
+        "label": "inferred",
+        "note": "The fault does not touch a link."
+      }
+    },
+    "L3": {
+      "effect": "The slow GPU needs 99.4 ms of compute, so the other seven wait 29.4 ms.",
+      "evidence": {
+        "label": "inferred",
+        "note": "Assumes compute time scales with 1 / SM clock.",
+        "calculation": "70 * 1980 / 1395 = 99.4"
+      }
+    },
+    "L4": {
+      "effect": "The training step grows from 85 ms to 114.4 ms.",
+      "evidence": {
+        "label": "inferred",
+        "note": "Assumes compute time scales with 1 / SM clock.",
+        "calculation": "70 * 1980 / 1395 + 15 = 114.4"
+      }
+    }
+  },
+  "expected": {
+    "command": "gpu-triage throttle",
+    "verdict": "THERMAL_SLOWDOWN",
+    "next_action": "Do not RMA the GPU. Check fans, intake airflow and heatsink seating first."
+  }
+}

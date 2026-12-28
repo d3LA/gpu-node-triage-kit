@@ -1,0 +1,114 @@
+{
+  "id": "sw_power_cap",
+  "title": "A lowered power limit slows every GPU evenly",
+  "platform": "hgx_h100_sxm5",
+  "kind": "telemetry",
+  "samples": 10,
+  "origin": {
+    "scope": "compute node",
+    "part": "Power limit set by software on all eight GPUs",
+    "evidence": {
+      "label": "inferred",
+      "note": "The flag proves a limit is active. It does not say who set it."
+    }
+  },
+  "signals": [
+    {
+      "field": "event_reasons",
+      "value": [
+        "SW_POWER_CAP"
+      ],
+      "shown_by": "nvidia-smi --query-gpu=timestamp,temperature.gpu,power.draw,power.limit,clocks.sm,clocks_throttle_reasons.active --format=csv",
+      "evidence": {
+        "label": "documented",
+        "sources": [
+          "https://docs.nvidia.com/deploy/nvml-api/620/api/group__nvmlClocksEventReasons.html",
+          "https://docs.nvidia.com/deploy/nvidia-smi/index.html"
+        ],
+        "note": "Clocks are reduced because the GPU would exceed its power limit."
+      }
+    },
+    {
+      "field": "temperature_gpu_c",
+      "value": 55,
+      "shown_by": "nvidia-smi --query-gpu=timestamp,temperature.gpu,power.draw,power.limit,clocks.sm,clocks_throttle_reasons.active --format=csv",
+      "evidence": {
+        "label": "synthetic",
+        "note": "Less power means a cooler GPU."
+      }
+    },
+    {
+      "field": "clocks_sm_mhz",
+      "value": 1605,
+      "shown_by": "nvidia-smi --query-gpu=timestamp,temperature.gpu,power.draw,power.limit,clocks.sm,clocks_throttle_reasons.active --format=csv",
+      "evidence": {
+        "label": "synthetic",
+        "note": "The cube law estimates 1770 MHz at 500 W, so 1605 MHz does not come from that formula."
+      }
+    },
+    {
+      "field": "power_draw_w",
+      "value": 498.2,
+      "shown_by": "nvidia-smi --query-gpu=timestamp,temperature.gpu,power.draw,power.limit,clocks.sm,clocks_throttle_reasons.active --format=csv",
+      "evidence": {
+        "label": "synthetic",
+        "note": "Just under the limit."
+      }
+    },
+    {
+      "field": "power_limit_w",
+      "value": 500.0,
+      "shown_by": "nvidia-smi --query-gpu=timestamp,temperature.gpu,power.draw,power.limit,clocks.sm,clocks_throttle_reasons.active --format=csv",
+      "evidence": {
+        "label": "synthetic",
+        "note": "A site policy chosen for the lab."
+      }
+    }
+  ],
+  "layers": {
+    "L0": {
+      "effect": "Lower clocks let the GPU stay inside the power limit.",
+      "evidence": {
+        "label": "documented",
+        "sources": [
+          "https://docs.nvidia.com/deploy/nvml-api/620/api/group__nvmlClocksEventReasons.html"
+        ]
+      }
+    },
+    "L1": {
+      "effect": "All eight GPUs show SW Power Cap and sit just under 500 W.",
+      "evidence": {
+        "label": "synthetic",
+        "note": "Lab values."
+      }
+    },
+    "L2": {
+      "effect": "No fabric change.",
+      "evidence": {
+        "label": "inferred",
+        "note": "The fault does not touch a link."
+      }
+    },
+    "L3": {
+      "effect": "Every GPU needs 86.4 ms of compute, so none of them waits.",
+      "evidence": {
+        "label": "inferred",
+        "note": "Assumes compute time scales with 1 / SM clock.",
+        "calculation": "70 * 1980 / 1605 = 86.4"
+      }
+    },
+    "L4": {
+      "effect": "The training step grows from 85 ms to 101.4 ms.",
+      "evidence": {
+        "label": "inferred",
+        "note": "Assumes compute time scales with 1 / SM clock.",
+        "calculation": "70 * 1980 / 1605 + 15 = 101.4"
+      }
+    }
+  },
+  "expected": {
+    "command": "gpu-triage throttle",
+    "verdict": "SW_POWER_CAP",
+    "next_action": "Find who set the limit and confirm it is intentional."
+  }
+}
