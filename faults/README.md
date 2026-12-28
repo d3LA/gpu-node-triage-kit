@@ -19,9 +19,12 @@ The tests run all four checks, so a broken fault fails CI.
 ```bash
 python -m gpu_triage.faultlib check      # run the four checks
 python -m gpu_triage.faultlib generate   # rewrite the fixtures, then run the checks
+python -m gpu_triage.faultlib export --out library.json   # one file for the portfolio site
 ```
 
 To change a number, edit the definition and run `generate`. Do not edit a generated fixture by hand.
+
+The export adds the last reading, the step time and the topology matrix to each fault, plus the kit commit it came from. It refuses to run with uncommitted changes, so the site can always point back to the exact source.
 
 ## Faults
 
