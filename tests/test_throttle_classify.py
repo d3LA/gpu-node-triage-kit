@@ -48,6 +48,15 @@ def test_hw_power_brake_outranks_other_reasons() -> None:
     assert any("PWR_BRK#" in reason for reason in sample.reasons)
 
 
+def test_hw_slowdown_alone_is_never_healthy() -> None:
+    # HW Slowdown (0x08) with no bit that names the cause.
+    # The maintainer's rule decides the verdict. This only pins what it cannot be.
+    sample = classify_sample(
+        _row(3, temp=63, power=400, clock=180, reasons="0x0000000000000008")
+    )
+    assert sample.classification != ThrottleClass.HEALTHY
+
+
 def test_thermal_slowdown_from_bitmask() -> None:
     sample = classify_sample(
         _row(

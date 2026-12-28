@@ -57,6 +57,19 @@ def test_parse_throttle_mask_from_names_and_hex() -> None:
     assert parse_throttle_mask("Thermal_Slowdown") == 0x60
 
 
+def test_parse_hw_slowdown_name() -> None:
+    assert parse_throttle_mask("HW_Slowdown") == 0x08
+    assert parse_throttle_mask("HW Slowdown") == 0x08
+    assert parse_throttle_mask("HW_Slowdown|HW_Thermal_Slowdown") == 0x48
+    assert parse_throttle_mask("HW_Slowdown|HW_Power_Brake_Slowdown") == 0x88
+
+
+def test_specific_hw_names_do_not_imply_hw_slowdown() -> None:
+    # The parser reports what the row says. It does not add missing bits.
+    assert parse_throttle_mask("HW_Thermal_Slowdown") == 0x40
+    assert parse_throttle_mask("HW_Power_Brake_Slowdown") == 0x80
+
+
 def test_empty_csv_raises() -> None:
     with pytest.raises(ParseError, match="empty"):
         parse_telemetry_csv("")

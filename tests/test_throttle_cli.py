@@ -99,6 +99,20 @@ def test_cli_throttle_healthy_csv_exits_0(tmp_path: Path, capsys) -> None:
     assert "INCIDENT WINDOWS\n  none" in out
 
 
+def test_cli_throttle_hw_slowdown_alone_exits_1(tmp_path: Path, capsys) -> None:
+    csv_path = tmp_path / "hw_slowdown_only.csv"
+    csv_path.write_text(
+        "timestamp,minute,temperature_gpu_c,temperature_mem_c,power_draw_w,"
+        "power_limit_w,clocks_sm_mhz,clocks_throttle_reasons_active\n"
+        "2026-12-27 11:00:00,0,63,71,400.0,700.0,180,0x0000000000000008\n",
+        encoding="utf-8",
+    )
+    rc = main(["throttle", str(csv_path)])
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert "THROTTLE  INCIDENT" in out
+
+
 def test_cli_throttle_missing_file_returns_2(capsys) -> None:
     rc = main(["throttle", "does-not-exist.csv"])
     err = capsys.readouterr().err
