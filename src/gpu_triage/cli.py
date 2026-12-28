@@ -44,7 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
     triage.add_argument(
         "--query",
         required=True,
-        help="Path to `nvidia-smi -q -d TEMPERATURE,POWER,ECC` text dump",
+        help="Path to `nvidia-smi -q -d TEMPERATURE,POWER,ECC,PERFORMANCE,ROW_REMAPPER` text dump",
     )
     triage.add_argument(
         "--topo",

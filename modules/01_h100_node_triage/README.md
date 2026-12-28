@@ -24,6 +24,7 @@ The other six GPUs sit near 60 C, ~660–670 W, ECC counters at zero. Topology o
 | --- | --- | --- |
 | `HEALTHY` | Thermals, clocks-event reasons, and HBM ECC inside limits | Keep |
 | `WARN` | Correctable ECC, SW Power Cap, GPU temp at/above max operating but below slowdown, or elevated HBM temp | Watch, do not drain |
+| `WARN` with `recheck` | HW Power Brake Slowdown, or HW Slowdown with no flag that names the cause | Watch and take another reading now. One snapshot is weak evidence, so the next reading backs the drain decision |
 | `DRAIN_THERMAL` | SW/HW thermal slowdown, GPU temp at/above slowdown, or HBM at/above memory max operating temp | Drain |
 | `DRAIN_RMA` | Uncorrectable DRAM ECC, remapped-row uncorrectable count, or remapping failure | Drain and RMA the GPU |
 
@@ -76,7 +77,7 @@ The degraded fixture `fixtures/day1_h100_r04u12/nvidia_smi_topo_degraded.txt` dr
 Capture the same dumps on a live node:
 
 ```bash
-nvidia-smi -q -d TEMPERATURE,POWER,ECC > /tmp/nvidia_smi_q_thermal_ecc.txt
+nvidia-smi -q -d TEMPERATURE,POWER,ECC,PERFORMANCE,ROW_REMAPPER > /tmp/nvidia_smi_q_thermal_ecc.txt
 nvidia-smi topo -m > /tmp/nvidia_smi_topo.txt
 gpu-triage triage --node "$(hostname -s)" --query /tmp/nvidia_smi_q_thermal_ecc.txt --topo /tmp/nvidia_smi_topo.txt
 ```

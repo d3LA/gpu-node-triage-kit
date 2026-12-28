@@ -44,6 +44,8 @@ class GpuQueryRecord:
     power_limit_w: float | None = None
     sw_thermal_slowdown: bool | None = None
     hw_thermal_slowdown: bool | None = None
+    hw_slowdown: bool | None = None
+    hw_power_brake: bool | None = None
     sw_power_cap: bool | None = None
     volatile_dram_correctable: int | None = None
     volatile_dram_uncorrectable: int | None = None
@@ -81,6 +83,7 @@ class GpuTriage:
     floor_guidance: list[str]
     escalation_guidance: list[str]
     metrics: dict[str, Any]
+    recheck: bool = False
 
 
 @dataclass

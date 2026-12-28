@@ -22,6 +22,7 @@ def report_to_dict(report: TriageReport) -> dict[str, Any]:
                 "floor_guidance": gpu.floor_guidance,
                 "escalation_guidance": gpu.escalation_guidance,
                 "metrics": gpu.metrics,
+                "recheck": gpu.recheck,
             }
             for gpu in report.gpus
         ],
@@ -101,6 +102,10 @@ def render_human(report: TriageReport) -> str:
     if report.drain_command:
         lines.append("ACTION  drain this node before the next job lands")
         lines.append(report.drain_command)
+    elif any(gpu.recheck for gpu in report.gpus):
+        lines.append(
+            "ACTION  watch the node and take another reading now, before deciding to drain"
+        )
     elif report.verdict.value == "WARN":
         lines.append("ACTION  keep the node in service, open a watch ticket, re-triage after the job")
     else:

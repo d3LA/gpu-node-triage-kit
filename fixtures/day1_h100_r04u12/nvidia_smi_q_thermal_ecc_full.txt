@@ -168,7 +168,7 @@ GPU 00000000:61:00.0 (GPU 3 - Thermal Slowdown)
     Clocks Event Reasons
         Idle                              : Not Active
         SW Power Cap                      : Not Active
-        HW Slowdown                       : Not Active
+        HW Slowdown                       : Active
         SW Thermal Slowdown               : Active
         HW Thermal Slowdown               : Active
         HW Power Brake Slowdown           : Not Active
