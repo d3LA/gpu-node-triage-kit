@@ -33,6 +33,21 @@ HW_POWER_BRAKE_STEPS = {
     ],
 }
 
+HW_SLOWDOWN_UNKNOWN_STEPS = {
+    "summary": (
+        "HW_SLOWDOWN_UNKNOWN means the hardware cut the clocks and no bit names the cause. "
+        "A clean log does not rule out a short power spike."
+    ),
+    "actions": [
+        "Pull the BMC SEL and power sensors and look for a power event at the incident timestamps.",
+        "WATCH: keep the node in service and check whether the next readings clear.",
+        "DRAIN: cold boot the drained node, then check the throttle state under load.",
+        "If it returns, re-seat the GPU and check again. Change one thing at a time.",
+        "If it still returns, swap in a known-good GPU. A fault that follows the GPU points to the "
+        "GPU. A fault that stays with the slot points to the baseboard or power path.",
+    ],
+}
+
 THERMAL_SLOWDOWN_STEPS = {
     "summary": (
         "THERMAL_SLOWDOWN is a cooling or airflow clamp. Do not RMA the GPU "
@@ -70,6 +85,12 @@ HEALTHY_STEPS = {
 }
 
 
+def hw_slowdown_action(readings: int) -> str:
+    """Return "WATCH" or "DRAIN" for a run of HW_SLOWDOWN_UNKNOWN readings in a row."""
+    # TODO(dela) 3 of 3: your rule. Watch below 3 readings in a row, drain at 3 or more.
+    raise NotImplementedError("hw_slowdown_action needs the maintainer's rule")
+
+
 def clock_slowdown_pct(min_clock_mhz: int, baseline_clock_mhz: int) -> float:
     if baseline_clock_mhz <= 0:
         return 0.0
@@ -104,6 +125,7 @@ def classify_sample(
         if mask & 0x40:
             reasons.append("HW_Thermal_Slowdown active")
         reasons.append(f"throttle reasons {row.clocks_throttle_reasons_active}")
+    # TODO(dela) 2 of 3: add your HW Slowdown (0x08) branch here.
     elif (
         row.temperature_gpu_c >= slowdown_temp_c
         and _clock_dropped(row, baseline_clock_mhz)
@@ -190,6 +212,10 @@ def group_incident_windows(
             for reason in sample.reasons:
                 if reason not in reasons:
                     reasons.append(reason)
+        duration = last.row.minute - first.row.minute + 1
+        action = None
+        if first.classification == ThrottleClass.HW_SLOWDOWN_UNKNOWN:
+            action = hw_slowdown_action(duration)
         windows.append(
             IncidentWindow(
                 classification=first.classification,
@@ -197,7 +223,7 @@ def group_incident_windows(
                 end_minute=last.row.minute,
                 start_timestamp=first.row.timestamp,
                 end_timestamp=last.row.timestamp,
-                duration_minutes=last.row.minute - first.row.minute + 1,
+                duration_minutes=duration,
                 peak_temp_c=peak_temp,
                 min_sm_clock_mhz=min_clock,
                 min_power_draw_w=min(sample.row.power_draw_w for sample in current),
@@ -205,6 +231,7 @@ def group_incident_windows(
                 power_limit_w=current[-1].row.power_limit_w,
                 straggler_slowdown_pct=clock_slowdown_pct(min_clock, baseline_clock_mhz),
                 reasons=reasons,
+                action=action,
             )
         )
         current.clear()
@@ -237,6 +264,8 @@ def _triage_steps_for(windows: list[IncidentWindow]) -> dict[str, object]:
     steps: dict[str, object] = {}
     if ThrottleClass.HW_POWER_BRAKE in present:
         steps[ThrottleClass.HW_POWER_BRAKE.value] = HW_POWER_BRAKE_STEPS
+    if ThrottleClass.HW_SLOWDOWN_UNKNOWN in present:
+        steps[ThrottleClass.HW_SLOWDOWN_UNKNOWN.value] = HW_SLOWDOWN_UNKNOWN_STEPS
     if ThrottleClass.THERMAL_SLOWDOWN in present:
         steps[ThrottleClass.THERMAL_SLOWDOWN.value] = THERMAL_SLOWDOWN_STEPS
     if ThrottleClass.SW_POWER_CAP in present:

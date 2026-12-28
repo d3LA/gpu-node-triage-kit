@@ -122,7 +122,7 @@ Day 2 60-minute CSV with a thermal slowdown window and a later rack power-cap wi
 ```
 THROTTLE  INCIDENT  worst=THERMAL_SLOWDOWN  samples=60
 peak_temp=84 C  min_sm_clock=1395 MHz  baseline_clock=1980 MHz  slowdown_temp=85 C
-straggler_slowdown=29.55%  HEALTHY=35  SW_POWER_CAP=10  THERMAL_SLOWDOWN=15  HW_POWER_BRAKE=0
+straggler_slowdown=29.55%  HEALTHY=35  SW_POWER_CAP=10  THERMAL_SLOWDOWN=15  HW_POWER_BRAKE=0  HW_SLOWDOWN_UNKNOWN=0
 
 INCIDENT WINDOWS
   min 20-34  THERMAL_SLOWDOWN  peak=84 C  min_clock=1395 MHz  slowdown=29.55%
