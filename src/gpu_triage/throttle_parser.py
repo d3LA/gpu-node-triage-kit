@@ -16,6 +16,11 @@ UNIT_SUFFIX_RE = re.compile(r"\s*\[[^\]]+\]\s*$")
 HEADER_ALIASES = {
     "timestamp": "timestamp",
     "minute": "minute",
+    "index": "index",
+    "gpu_index": "index",
+    "utilization.gpu": "utilization_gpu_pct",
+    "utilization_gpu": "utilization_gpu_pct",
+    "utilization_gpu_pct": "utilization_gpu_pct",
     "temperature_gpu_c": "temperature_gpu_c",
     "temperature_gpu": "temperature_gpu_c",
     "temperature.gpu": "temperature_gpu_c",
@@ -67,6 +72,14 @@ def _parse_float(value: str, field: str, line_no: int) -> float:
 
 def _parse_int(value: str, field: str, line_no: int) -> int:
     return int(round(_parse_float(value, field, line_no)))
+
+
+def _parse_load(value: str, line_no: int) -> float | None:
+    """GPU load in percent, or None when the capture has no usable reading."""
+    text = value.strip()
+    if not text or text.strip("[]").upper() in {"N/A", "NOT SUPPORTED", "UNKNOWN", "NONE"}:
+        return None
+    return _parse_float(text, "utilization_gpu_pct", line_no)
 
 
 def parse_throttle_mask(reasons: str) -> int:
@@ -124,6 +137,7 @@ def parse_telemetry_csv(text: str) -> list[TelemetryRow]:
         raise ParseError("GPU telemetry CSV missing columns: timestamp or minute")
 
     rows: list[TelemetryRow] = []
+    gpus: set[str] = set()
     for line_no, raw in enumerate(reader, start=2):
         if not raw or all(not cell.strip() for cell in raw):
             continue
@@ -135,6 +149,15 @@ def parse_telemetry_csv(text: str) -> list[TelemetryRow]:
             if pos is None or pos >= len(raw):
                 return ""
             return raw[pos]
+
+        gpu = cell("index").strip()
+        if gpu:
+            gpus.add(gpu)
+        if len(gpus) > 1:
+            raise ParseError(
+                f"line {line_no}: found GPUs {', '.join(sorted(gpus))}, but this report reads "
+                "one GPU at a time. Capture one GPU with `nvidia-smi -i <index>`"
+            )
 
         timestamp = cell("timestamp").strip()
         minute_text = cell("minute").strip()
@@ -164,6 +187,7 @@ def parse_telemetry_csv(text: str) -> list[TelemetryRow]:
                 clocks_throttle_reasons_active=reasons,
                 throttle_mask=parse_throttle_mask(reasons),
                 source_line=line_no,
+                utilization_gpu_pct=_parse_load(cell("utilization_gpu_pct"), line_no),
             )
         )
 

@@ -109,6 +109,7 @@ class ThrottleClass(str, Enum):
     HEALTHY = "HEALTHY"
     SW_POWER_CAP = "SW_POWER_CAP"
     THERMAL_SLOWDOWN = "THERMAL_SLOWDOWN"
+    SLOW_CLOCK_UNKNOWN = "SLOW_CLOCK_UNKNOWN"
     HW_SLOWDOWN_UNKNOWN = "HW_SLOWDOWN_UNKNOWN"
     HW_POWER_BRAKE = "HW_POWER_BRAKE"
 
@@ -118,8 +119,9 @@ THROTTLE_RANK = {
     ThrottleClass.HEALTHY: 0,
     ThrottleClass.SW_POWER_CAP: 1,
     ThrottleClass.THERMAL_SLOWDOWN: 2,
-    ThrottleClass.HW_SLOWDOWN_UNKNOWN: 3,
-    ThrottleClass.HW_POWER_BRAKE: 4,
+    ThrottleClass.SLOW_CLOCK_UNKNOWN: 3,
+    ThrottleClass.HW_SLOWDOWN_UNKNOWN: 4,
+    ThrottleClass.HW_POWER_BRAKE: 5,
 }
 
 
@@ -135,6 +137,7 @@ class TelemetryRow:
     clocks_throttle_reasons_active: str
     throttle_mask: int
     source_line: int
+    utilization_gpu_pct: float | None = None
 
 
 @dataclass
