@@ -17,9 +17,9 @@ def test_parse_healthy_nv18_mesh_and_pix_rails(day1_topo: str) -> None:
     assert "mlx5_0" in matrix.nic_legend.get("NIC0", "")
 
 
-def test_parse_degraded_rail_sys_fallback(day1_topo_degraded: str) -> None:
+def test_parse_degraded_rail_node_fallback(day1_topo_degraded: str) -> None:
     matrix = parse_topo(day1_topo_degraded)
-    assert matrix.links["GPU3"]["NIC3"] == "SYS"
+    assert matrix.links["GPU3"]["NIC3"] == "NODE"
     assert matrix.links["GPU3"]["GPU4"] == "NV18"
     assert matrix.links["GPU2"]["NIC2"] == "PIX"
 

@@ -44,7 +44,15 @@ The export adds the last reading, the step time and the topology matrix to each 
 | `synthetic` | Made up for the lab, within the documented rules | A note |
 | `inferred` | Reasoned, with no direct source | A note |
 
-The check works out every calculation again and fails if the stated result is wrong. It cannot tell whether a source really says what the definition claims. A person has to read it.
+The check works out every calculation again and fails if the stated result is wrong. A `derived` value must also equal its calculation. It cannot tell whether a source really says what the definition claims. A person has to read it.
+
+## Topology checks
+
+A matrix has to agree with itself, or no real server could print it:
+
+- Both directions of a link read the same.
+- Every device has a row and a column.
+- Two devices that share a NUMA node with a third cannot read `SYS` to each other.
 
 ## Stack layers
 

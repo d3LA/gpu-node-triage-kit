@@ -8,7 +8,7 @@
     "part": "PCIe path between GPU 3 and NIC 3",
     "evidence": {
       "label": "inferred",
-      "note": "No public report found of a hardware fault that moves a rail from PIX to SYS. AMD's cluster guide describes a failing PCIe path as a link running below its normal speed or width.",
+      "note": "No public report found of a hardware fault that moves a rail from PIX to NODE. A NIC in the wrong PCIe slot would read this way. AMD's cluster guide describes a failing PCIe path as a link running below its normal speed or width.",
       "sources": [
         "https://instinct.docs.amd.com/projects/cluster-documentation/latest/how-to/troubleshooting.html"
       ]
@@ -20,12 +20,12 @@
       "value": {
         "a": "GPU3",
         "b": "NIC3",
-        "link": "SYS"
+        "link": "NODE"
       },
       "shown_by": "nvidia-smi topo -m",
       "evidence": {
         "label": "synthetic",
-        "note": "One matched rail reads SYS where PIX is expected. The value is written in both directions of the matrix."
+        "note": "One matched rail reads NODE where PIX is expected. It cannot read SYS, because GPU 3 and NIC 3 both read NODE to the other devices on their NUMA node."
       }
     }
   ],
@@ -52,13 +52,13 @@
       }
     },
     "L2": {
-      "effect": "GPU 3 reaches NIC 3 across the link between NUMA nodes.",
+      "effect": "GPU 3 reaches NIC 3 through the CPU's PCIe host bridges instead of one shared PCIe switch.",
       "evidence": {
         "label": "documented",
         "sources": [
           "https://docs.nvidia.com/deploy/nvidia-smi/index.html"
         ],
-        "note": "SYS means the path crosses PCIe and the interconnect between NUMA nodes."
+        "note": "NODE means the path crosses PCIe and the interconnect between PCIe host bridges within a NUMA node."
       }
     },
     "L3": {

@@ -17,30 +17,40 @@
       "evidence": {
         "label": "documented",
         "sources": [
+          "https://docs.nvidia.com/dgx-basepod/deployment-guide-dgx-basepod/latest/nvlink.html",
           "https://developer.nvidia.com/blog/nvidia-hopper-architecture-in-depth/"
         ],
-        "note": "H100 includes 18 fourth-generation NVLink links."
+        "note": "NVIDIA's DGX H100 topology matrix shows NV18 between every pair of GPUs."
       }
     },
     "full_clock_mhz": {
       "value": 1980,
       "evidence": {
-        "label": "synthetic",
-        "note": "Healthy clock under load used across the lab. Real clocks vary with the workload."
+        "label": "documented",
+        "sources": [
+          "https://github.com/tpn/pdfs/blob/master/NVIDIA%20H100%20Tensor%20Core%20GPU%20Architecture%20-%20NVIDIA%20Whitepaper%20(2023).pdf"
+        ],
+        "note": "Maximum boost clock in NVIDIA's H100 whitepaper (PDF page 39). The same table gives 1830 MHz for FP8, FP16, BF16 and TF32 tensor work. The lab simplifies this and keeps a healthy GPU at 1980 MHz."
       }
     },
     "max_operating_temp_c": {
       "value": 83,
       "evidence": {
         "label": "synthetic",
-        "note": "Lab threshold, as printed in the Day 1 sample dump."
+        "note": "Lab threshold, as printed in the Day 1 sample dump. GPUs with a T.Limit sensor report the margin left before the limit instead.",
+        "sources": [
+          "https://docs.nvidia.com/deploy/nvidia-smi/index.html"
+        ]
       }
     },
     "slowdown_temp_c": {
       "value": 85,
       "evidence": {
         "label": "synthetic",
-        "note": "Lab threshold, as printed in the Day 1 sample dump."
+        "note": "Lab threshold, as printed in the Day 1 sample dump. GPUs with a T.Limit sensor report the margin left before the limit instead.",
+        "sources": [
+          "https://docs.nvidia.com/deploy/nvidia-smi/index.html"
+        ]
       }
     },
     "memory_temp_offset_c": {

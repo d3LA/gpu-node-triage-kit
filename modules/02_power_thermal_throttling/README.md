@@ -12,7 +12,7 @@ Day 2 lab: 1-minute `nvidia-smi --query-gpu=...` CSV telemetry from an H100-clas
 | 45–54 | ~55 C, 498 W / 500 W, 1605 MHz, `SW_Power_Cap (0x4)` | `SW_POWER_CAP` |
 | 55–59 | Cap lifted, 700 W limit restored | `HEALTHY` |
 
-A second fixture, `fixtures/day2_throttle/hw_power_brake.csv`, shows mask `0x88` (HW Slowdown and HW Power Brake), 450 MHz and 290 W for minutes 3–5 so `PWR_BRK#` detection is covered independently of the thermal/power-cap story.
+A second fixture, `fixtures/day2_throttle/hw_power_brake.csv`, shows mask `0x88` (HW Slowdown and HW Power Brake), 495 MHz and 290 W for minutes 3–5 so `PWR_BRK#` detection is covered independently of the thermal/power-cap story.
 
 ### Evidence
 
@@ -27,20 +27,33 @@ All telemetry in `fixtures/day2_throttle/` is generated from the [fault library]
 
 #### Where the power brake numbers come from
 
-No public H100 reading of a power brake was found, so 450 MHz and 290 W are `inferred` from other GPUs:
+The clock is `derived` from two vendor documents:
+
+```
+NVIDIA H100 whitepaper, PDF page 39 maximum boost clock           1980 MHz
+Dell XE9680 manual, page 30         brake cuts clocks to          one-fourth
+                                    1980 / 4 =                    495 MHz
+```
+
+The [Dell XE9680](https://dl.dell.com/content/manual32710519-dell-poweredge-xe9680-installation-and-service-manual.pdf?language=en-us) is an 8-GPU HGX H100 server. Its manual says the brake triggers when two or more PSUs fail and the redundancy policy is set to PSU redundant. One failed PSU does not trigger it. The number of PSUs differs by vendor.
+
+The whitepaper ([public copy](https://github.com/tpn/pdfs/blob/master/NVIDIA%20H100%20Tensor%20Core%20GPU%20Architecture%20-%20NVIDIA%20Whitepaper%20(2023).pdf)) rates FP16 and BF16 tensor work at 1830 MHz. The lab keeps a healthy GPU at 1980 MHz.
+
+Older GPUs agree with one-fourth:
 
 | GPU | Reading while braked | Share of maximum | Source |
 | --- | --- | --- | --- |
 | A100 | 288 MHz | 20.4% of 1410 MHz | [Microsoft, POLCA paper](https://arxiv.org/abs/2308.12908), [maximum clock](https://forums.developer.nvidia.com/t/power-consumption-of-gpus-does-not-go-above-100w-nvidia-smi/256737) |
 | V100 | 360 MHz at 97% utilization | 24.7% of 1455 MHz | [NVIDIA forum](https://forums.developer.nvidia.com/t/hw-power-brake-slowdown/72351) |
-| V100 | 103.59 W at 97% utilization | 41.4% of 250 W | Same post |
 
-As a cross-check, an [RTX A5000 report](https://forums.developer.nvidia.com/t/low-performance-when-training-nn-and-power-consumption-bounded/311185) describes braked cards stuck below 500 MHz under load. It is not used in the calculation.
+The power is still `inferred`, because no public H100 reading was found. 290 W is the top of the range:
 
-```
-clock: 1980 * (288 / 1410 + 360 / 1455) / 2 = 447 MHz, rounded to 450
-power: 700 * 103.59 / 250 = 290 W
-```
+| GPU | Power while braked | Share of limit | On a 700 W GPU |
+| --- | --- | --- | --- |
+| A100 | under 100 W | 25% of 400 W | about 175 W |
+| V100 | 103.59 W | 41.4% of 250 W | about 290 W |
+
+Dell also says performance drops to around one-fifth, a little worse than the clock alone. The library scales compute time by the clock, which gives a 295 ms step. One-fifth would give 365 ms.
 
 ## Classification
 
