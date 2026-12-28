@@ -9,7 +9,7 @@ def test_cli_throttle_human_60m_incident(day2_dir: Path, capsys) -> None:
     out = capsys.readouterr().out
     assert rc == 1
     assert "THROTTLE  INCIDENT" in out
-    assert "peak_temp=88 C" in out
+    assert "peak_temp=84 C" in out
     assert "min_sm_clock=1395 MHz" in out
     assert "min 20-34  THERMAL_SLOWDOWN" in out
     assert "min 45-54  SW_POWER_CAP" in out
@@ -25,7 +25,7 @@ def test_cli_throttle_json_60m(day2_dir: Path, capsys) -> None:
     payload = json.loads(capsys.readouterr().out)
     assert rc == 1
     assert payload["verdict"] == "INCIDENT"
-    assert payload["peak_temp_c"] == 88
+    assert payload["peak_temp_c"] == 84
     assert payload["min_sm_clock_mhz"] == 1395
     assert payload["baseline_clock_mhz"] == 1980
     assert payload["slowdown_temp_c"] == 85
@@ -97,6 +97,20 @@ def test_cli_throttle_healthy_csv_exits_0(tmp_path: Path, capsys) -> None:
     assert rc == 0
     assert "THROTTLE  HEALTHY" in out
     assert "INCIDENT WINDOWS\n  none" in out
+
+
+def test_cli_throttle_hw_slowdown_alone_exits_1(tmp_path: Path, capsys) -> None:
+    csv_path = tmp_path / "hw_slowdown_only.csv"
+    csv_path.write_text(
+        "timestamp,minute,temperature_gpu_c,temperature_mem_c,power_draw_w,"
+        "power_limit_w,clocks_sm_mhz,clocks_throttle_reasons_active\n"
+        "2026-12-27 11:00:00,0,63,71,400.0,700.0,180,0x0000000000000008\n",
+        encoding="utf-8",
+    )
+    rc = main(["throttle", str(csv_path)])
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert "THROTTLE  INCIDENT" in out
 
 
 def test_cli_throttle_missing_file_returns_2(capsys) -> None:

@@ -17,8 +17,11 @@ CLOCK_DROP_RATIO = 0.95
 POWER_HUG_RATIO = 0.95
 POWER_DROP_RATIO = 0.85
 HW_POWER_BRAKE_BIT = 0x80
+HW_SLOWDOWN_BIT = 0x08
 THERMAL_SLOWDOWN_MASK = 0x60
 SW_POWER_CAP_BIT = 0x04
+# inferred: the maintainer's floor judgment. NVIDIA does not publish a threshold.
+HW_SLOWDOWN_DRAIN_READINGS = 3
 
 HW_POWER_BRAKE_STEPS = {
     "summary": (
@@ -30,6 +33,21 @@ HW_POWER_BRAKE_STEPS = {
         "Inspect PDB rails and Bianca supply voltage for droop during the brake window.",
         "Pull BMC SEL for OCP, rail droop, and PWR_BRK# assertions around the incident timestamps.",
         "Capture `nvidia-smi -q -d PERFORMANCE,POWER` and the raw throttle bitmask before reseating PSUs.",
+    ],
+}
+
+HW_SLOWDOWN_UNKNOWN_STEPS = {
+    "summary": (
+        "HW_SLOWDOWN_UNKNOWN means the hardware cut the clocks and no bit names the cause. "
+        "A clean log does not rule out a short power spike."
+    ),
+    "actions": [
+        "Pull the BMC SEL and power sensors and look for a power event at the incident timestamps.",
+        "WATCH: keep the node in service and check whether the next readings clear.",
+        "DRAIN: cold boot the drained node, then check the throttle state under load.",
+        "If it returns, re-seat the GPU and check again. Change one thing at a time.",
+        "If it still returns, swap in a known-good GPU. A fault that follows the GPU points to the "
+        "GPU. A fault that stays with the slot points to the baseboard or power path.",
     ],
 }
 
@@ -70,6 +88,13 @@ HEALTHY_STEPS = {
 }
 
 
+def hw_slowdown_action(readings: int) -> str:
+    """Return "WATCH" or "DRAIN" for a run of HW_SLOWDOWN_UNKNOWN readings in a row."""
+    if readings >= HW_SLOWDOWN_DRAIN_READINGS:
+        return "DRAIN"
+    return "WATCH"
+
+
 def clock_slowdown_pct(min_clock_mhz: int, baseline_clock_mhz: int) -> float:
     if baseline_clock_mhz <= 0:
         return 0.0
@@ -104,6 +129,11 @@ def classify_sample(
         if mask & 0x40:
             reasons.append("HW_Thermal_Slowdown active")
         reasons.append(f"throttle reasons {row.clocks_throttle_reasons_active}")
+    elif mask & HW_SLOWDOWN_BIT:
+        classification = ThrottleClass.HW_SLOWDOWN_UNKNOWN
+        reasons.append(
+            f"HW_Slowdown active (mask 0x{mask:x}) and no bit names the cause"
+        )
     elif (
         row.temperature_gpu_c >= slowdown_temp_c
         and _clock_dropped(row, baseline_clock_mhz)
@@ -190,6 +220,10 @@ def group_incident_windows(
             for reason in sample.reasons:
                 if reason not in reasons:
                     reasons.append(reason)
+        duration = last.row.minute - first.row.minute + 1
+        action = None
+        if first.classification == ThrottleClass.HW_SLOWDOWN_UNKNOWN:
+            action = hw_slowdown_action(duration)
         windows.append(
             IncidentWindow(
                 classification=first.classification,
@@ -197,7 +231,7 @@ def group_incident_windows(
                 end_minute=last.row.minute,
                 start_timestamp=first.row.timestamp,
                 end_timestamp=last.row.timestamp,
-                duration_minutes=last.row.minute - first.row.minute + 1,
+                duration_minutes=duration,
                 peak_temp_c=peak_temp,
                 min_sm_clock_mhz=min_clock,
                 min_power_draw_w=min(sample.row.power_draw_w for sample in current),
@@ -205,6 +239,7 @@ def group_incident_windows(
                 power_limit_w=current[-1].row.power_limit_w,
                 straggler_slowdown_pct=clock_slowdown_pct(min_clock, baseline_clock_mhz),
                 reasons=reasons,
+                action=action,
             )
         )
         current.clear()
@@ -237,6 +272,8 @@ def _triage_steps_for(windows: list[IncidentWindow]) -> dict[str, object]:
     steps: dict[str, object] = {}
     if ThrottleClass.HW_POWER_BRAKE in present:
         steps[ThrottleClass.HW_POWER_BRAKE.value] = HW_POWER_BRAKE_STEPS
+    if ThrottleClass.HW_SLOWDOWN_UNKNOWN in present:
+        steps[ThrottleClass.HW_SLOWDOWN_UNKNOWN.value] = HW_SLOWDOWN_UNKNOWN_STEPS
     if ThrottleClass.THERMAL_SLOWDOWN in present:
         steps[ThrottleClass.THERMAL_SLOWDOWN.value] = THERMAL_SLOWDOWN_STEPS
     if ThrottleClass.SW_POWER_CAP in present:

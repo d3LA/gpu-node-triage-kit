@@ -106,14 +106,17 @@ class ThrottleClass(str, Enum):
     HEALTHY = "HEALTHY"
     SW_POWER_CAP = "SW_POWER_CAP"
     THERMAL_SLOWDOWN = "THERMAL_SLOWDOWN"
+    HW_SLOWDOWN_UNKNOWN = "HW_SLOWDOWN_UNKNOWN"
     HW_POWER_BRAKE = "HW_POWER_BRAKE"
 
 
+# A higher number is worse.
 THROTTLE_RANK = {
     ThrottleClass.HEALTHY: 0,
     ThrottleClass.SW_POWER_CAP: 1,
     ThrottleClass.THERMAL_SLOWDOWN: 2,
-    ThrottleClass.HW_POWER_BRAKE: 3,
+    ThrottleClass.HW_SLOWDOWN_UNKNOWN: 3,
+    ThrottleClass.HW_POWER_BRAKE: 4,
 }
 
 
@@ -153,6 +156,7 @@ class IncidentWindow:
     power_limit_w: float
     straggler_slowdown_pct: float
     reasons: list[str]
+    action: str | None = None
 
 
 @dataclass

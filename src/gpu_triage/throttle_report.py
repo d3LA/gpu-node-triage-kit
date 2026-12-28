@@ -34,6 +34,7 @@ def throttle_report_to_dict(report: ThrottleReport) -> dict[str, Any]:
                 "power_limit_w": window.power_limit_w,
                 "straggler_slowdown_pct": window.straggler_slowdown_pct,
                 "reasons": window.reasons,
+                "action": window.action,
             }
             for window in report.incident_windows
         ],
@@ -95,7 +96,8 @@ def render_throttle_human(report: ThrottleReport) -> str:
         f"HEALTHY={counts.get('HEALTHY', 0)}  "
         f"SW_POWER_CAP={counts.get('SW_POWER_CAP', 0)}  "
         f"THERMAL_SLOWDOWN={counts.get('THERMAL_SLOWDOWN', 0)}  "
-        f"HW_POWER_BRAKE={counts.get('HW_POWER_BRAKE', 0)}"
+        f"HW_POWER_BRAKE={counts.get('HW_POWER_BRAKE', 0)}  "
+        f"HW_SLOWDOWN_UNKNOWN={counts.get('HW_SLOWDOWN_UNKNOWN', 0)}"
     )
     lines.append("")
     lines.append("INCIDENT WINDOWS")
@@ -108,6 +110,7 @@ def render_throttle_human(report: ThrottleReport) -> str:
             f"peak={window.peak_temp_c:.0f} C  "
             f"min_clock={window.min_sm_clock_mhz} MHz  "
             f"slowdown={window.straggler_slowdown_pct:.2f}%"
+            + (f"  action={window.action}" if window.action else "")
         )
         for reason in window.reasons:
             lines.append(f"    - {reason}")
@@ -115,6 +118,7 @@ def render_throttle_human(report: ThrottleReport) -> str:
     lines.append("TRIAGE")
     order = [
         ThrottleClass.HW_POWER_BRAKE.value,
+        ThrottleClass.HW_SLOWDOWN_UNKNOWN.value,
         ThrottleClass.THERMAL_SLOWDOWN.value,
         ThrottleClass.SW_POWER_CAP.value,
         ThrottleClass.HEALTHY.value,
@@ -129,6 +133,15 @@ def render_throttle_human(report: ThrottleReport) -> str:
             "ACTION  treat this as a PSU/PDB/CPLD PWR_BRK# emergency; "
             "check redundancy, rails, and BMC SEL"
         )
+    elif report.worst_classification == ThrottleClass.HW_SLOWDOWN_UNKNOWN:
+        if any(window.action == "DRAIN" for window in report.incident_windows):
+            lines.append(
+                "ACTION  drain the node; the hardware slowdown persisted and its cause is unknown"
+            )
+        else:
+            lines.append(
+                "ACTION  watch the node; take more readings to see whether the slowdown clears"
+            )
     elif report.worst_classification == ThrottleClass.THERMAL_SLOWDOWN:
         lines.append(
             "ACTION  do not RMA the GPU; run the air-cooled or liquid-cooled checks above"
