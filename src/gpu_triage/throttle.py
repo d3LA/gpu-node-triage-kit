@@ -17,8 +17,11 @@ CLOCK_DROP_RATIO = 0.95
 POWER_HUG_RATIO = 0.95
 POWER_DROP_RATIO = 0.85
 HW_POWER_BRAKE_BIT = 0x80
+HW_SLOWDOWN_BIT = 0x08
 THERMAL_SLOWDOWN_MASK = 0x60
 SW_POWER_CAP_BIT = 0x04
+# inferred: the maintainer's floor judgment. NVIDIA does not publish a threshold.
+HW_SLOWDOWN_DRAIN_READINGS = 3
 
 HW_POWER_BRAKE_STEPS = {
     "summary": (
@@ -87,8 +90,9 @@ HEALTHY_STEPS = {
 
 def hw_slowdown_action(readings: int) -> str:
     """Return "WATCH" or "DRAIN" for a run of HW_SLOWDOWN_UNKNOWN readings in a row."""
-    # TODO(dela) 3 of 3: your rule. Watch below 3 readings in a row, drain at 3 or more.
-    raise NotImplementedError("hw_slowdown_action needs the maintainer's rule")
+    if readings >= HW_SLOWDOWN_DRAIN_READINGS:
+        return "DRAIN"
+    return "WATCH"
 
 
 def clock_slowdown_pct(min_clock_mhz: int, baseline_clock_mhz: int) -> float:
@@ -125,7 +129,11 @@ def classify_sample(
         if mask & 0x40:
             reasons.append("HW_Thermal_Slowdown active")
         reasons.append(f"throttle reasons {row.clocks_throttle_reasons_active}")
-    # TODO(dela) 2 of 3: add your HW Slowdown (0x08) branch here.
+    elif mask & HW_SLOWDOWN_BIT:
+        classification = ThrottleClass.HW_SLOWDOWN_UNKNOWN
+        reasons.append(
+            f"HW_Slowdown active (mask 0x{mask:x}) and no bit names the cause"
+        )
     elif (
         row.temperature_gpu_c >= slowdown_temp_c
         and _clock_dropped(row, baseline_clock_mhz)

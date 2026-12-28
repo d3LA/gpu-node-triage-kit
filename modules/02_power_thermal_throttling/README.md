@@ -32,9 +32,10 @@ All telemetry in `fixtures/day2_throttle/` is `synthetic`. It is written to obey
 | `HW_POWER_BRAKE` | Bit `0x80` or `HW_Power_Brake` in throttle reasons | Emergency PSU/PDB/CPLD `PWR_BRK#` (<100 µs hardware signal) | PSU redundancy, PDB rails / Bianca supply voltage, BMC SEL for OCP or rail droop |
 | `THERMAL_SLOWDOWN` | Bit `0x20` or `0x40` / `Thermal_Slowdown`, or GPU temp >= slowdown threshold while SM clock drops and power falls well below the limit | Cooling or airflow clamp | Do not RMA the GPU. Air-cooled H100/H200: `ipmitool sdr type Fan`, intake, TIM/heatsink. Liquid-cooled GB200/GB300: inlet/outlet delta-T, cold-plate sensors, QD seating, CDU flow |
 | `SW_POWER_CAP` | Bit `0x04` / `SW_Power_Cap`, or a cool GPU hugging >=95% of a reduced power limit with a reduced SM clock | Software or rack power cap | Fleet Power Manager / Redfish `PowerLimit` logs, Slurm job power profile (`nvidia-smi -pl`), PSU/PDB shelf policy |
+| `HW_SLOWDOWN_UNKNOWN` | Bit `0x08` with no `0x20`, `0x40` or `0x80` | The hardware cut the clocks and no bit names the cause. It can be a short power spike or a harmless clock change | Fewer than 3 readings in a row: watch. 3 or more: drain, then BMC SEL, cold boot, re-seat and swap test, one at a time. The threshold is `inferred` |
 | `HEALTHY` | None of the above | No active throttling | Keep |
 
-`HW_POWER_BRAKE` outranks thermal slowdown, which outranks a software power cap. Contiguous minutes of the same class collapse into one incident window with start/end minutes, peak temp, min SM clock, and estimated step-time straggler slowdown:
+`HW_POWER_BRAKE` outranks `HW_SLOWDOWN_UNKNOWN`, which outranks thermal slowdown, which outranks a software power cap. Contiguous minutes of the same class collapse into one incident window with start/end minutes, peak temp, min SM clock, and estimated step-time straggler slowdown:
 
 ```
 slowdown % = (baseline_clock - min_sm_clock) / baseline_clock * 100

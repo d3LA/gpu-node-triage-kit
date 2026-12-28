@@ -16,7 +16,7 @@ src/gpu_triage/
   engine.py                node verdict + Slurm drain command
   report.py                bridge-call text and --json
   throttle_parser.py       1-minute nvidia-smi CSV telemetry parser
-  throttle.py              HEALTHY | SW_POWER_CAP | THERMAL_SLOWDOWN | HW_POWER_BRAKE
+  throttle.py              HEALTHY | SW_POWER_CAP | THERMAL_SLOWDOWN | HW_SLOWDOWN_UNKNOWN | HW_POWER_BRAKE
   throttle_report.py       throttle text and --json
   cli.py                   gpu-triage entry point
 modules/01_h100_node_triage/         operator notes for the Day 1 faults
@@ -104,7 +104,7 @@ scontrol update NodeName=gpu-h100-r04u12 State=drain Reason="gpu-triage FAIL: GP
 
 ## Module 02 — `gpu-triage throttle`
 
-Classify 1-minute GPU telemetry as `HEALTHY`, `SW_POWER_CAP`, `THERMAL_SLOWDOWN`, or `HW_POWER_BRAKE`, then group contiguous incident windows.
+Classify 1-minute GPU telemetry as `HEALTHY`, `SW_POWER_CAP`, `THERMAL_SLOWDOWN`, `HW_SLOWDOWN_UNKNOWN` or `HW_POWER_BRAKE`, then group contiguous incident windows.
 
 ```bash
 gpu-triage throttle fixtures/day2_throttle/gpu_telemetry_60m.csv
@@ -161,6 +161,7 @@ ACTION  do not RMA the GPU; run the air-cooled or liquid-cooled checks above
 | `THERMAL_SLOWDOWN` | Bit `0x20` or `0x40` / `Thermal_Slowdown`, or temp >= slowdown with falling clocks and power well below the limit | 84 C, 488 W / 700 W, 1395 MHz | Do not RMA the GPU. Air-cooled H100/H200: fans, intake, TIM/heatsink. Liquid-cooled GB200/GB300: delta-T, cold plate, QD, CDU flow |
 | `SW_POWER_CAP` | Mask `0x04` / `SW_Power_Cap`, or a cool GPU hugging >=95% of a reduced limit with reduced SM clock | 55 C, 498 W / 500 W, 1605 MHz | Fleet Power Manager / Redfish `PowerLimit`, Slurm `nvidia-smi -pl`, PSU/PDB shelf policy |
 | `HW_POWER_BRAKE` | Bit `0x80` / `HW_Power_Brake` (mask `0x88` with HW Slowdown) | Clocks collapse while `PWR_BRK#` is asserted | PSU redundancy, PDB / Bianca rails, BMC SEL for OCP or rail droop |
+| `HW_SLOWDOWN_UNKNOWN` | Bit `0x08` with no `0x20`, `0x40` or `0x80` | Clocks cut by a factor of 2 or more with no cause named | Watch below 3 readings in a row, drain at 3 or more. BMC SEL, cold boot, re-seat, then swap test |
 | `HEALTHY` | No active throttle bits or heuristic match | ~61 C, ~670 W / 700 W, 1980 MHz | Keep |
 
 ## Tests

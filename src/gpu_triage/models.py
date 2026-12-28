@@ -110,12 +110,13 @@ class ThrottleClass(str, Enum):
     HW_POWER_BRAKE = "HW_POWER_BRAKE"
 
 
-# TODO(dela) 1 of 3: give HW_SLOWDOWN_UNKNOWN a rank. A higher number is worse.
+# A higher number is worse.
 THROTTLE_RANK = {
     ThrottleClass.HEALTHY: 0,
     ThrottleClass.SW_POWER_CAP: 1,
     ThrottleClass.THERMAL_SLOWDOWN: 2,
-    ThrottleClass.HW_POWER_BRAKE: 3,
+    ThrottleClass.HW_SLOWDOWN_UNKNOWN: 3,
+    ThrottleClass.HW_POWER_BRAKE: 4,
 }
 
 
