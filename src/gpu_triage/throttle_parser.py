@@ -85,6 +85,8 @@ def parse_throttle_mask(reasons: str) -> int:
     lowered = text.lower().replace(" ", "_")
     if "hw_power_brake" in lowered or "hw_power_brake_slowdown" in lowered:
         mask |= 0x80
+    if "hw_slowdown" in lowered:
+        mask |= 0x08
     if "hw_thermal_slowdown" in lowered:
         mask |= 0x40
     if "sw_thermal_slowdown" in lowered:
