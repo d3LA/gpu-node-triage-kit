@@ -12,11 +12,11 @@ Day 2 lab: 1-minute `nvidia-smi --query-gpu=...` CSV telemetry from an H100-clas
 | 45–54 | ~55 C, 498 W / 500 W, 1605 MHz, `SW_Power_Cap (0x4)` | `SW_POWER_CAP` |
 | 55–59 | Cap lifted, 700 W limit restored | `HEALTHY` |
 
-A second fixture, `fixtures/day2_throttle/hw_power_brake.csv`, asserts `HW_Slowdown\|HW_Power_Brake_Slowdown (0x88)` for minutes 3–5 so `PWR_BRK#` detection is covered independently of the thermal/power-cap story.
+A second fixture, `fixtures/day2_throttle/hw_power_brake.csv`, shows mask `0x88` (HW Slowdown and HW Power Brake), 450 MHz and 290 W for minutes 3–5 so `PWR_BRK#` detection is covered independently of the thermal/power-cap story.
 
 ### Evidence
 
-All telemetry in `fixtures/day2_throttle/` is `synthetic`. It is written to obey these rules, which `tests/test_fixture_rules.py` checks:
+All telemetry in `fixtures/day2_throttle/` is generated from the [fault library](../../faults/README.md) and is not from a real node. It has to obey these rules, which the tests check:
 
 | Rule | Label | Source |
 | --- | --- | --- |
@@ -25,11 +25,28 @@ All telemetry in `fixtures/day2_throttle/` is `synthetic`. It is written to obey
 | That means 990 MHz or less here (1980 / 2) | `inferred` | NVIDIA does not name the reference clock |
 | Mask `0x0` means clocks are as high as possible | `documented` | [nvml.h](https://github.com/NVIDIA/go-nvml/blob/main/gen/nvml/nvml.h) |
 
+#### Where the power brake numbers come from
+
+No public H100 reading of a power brake was found, so 450 MHz and 290 W are `inferred` from other GPUs:
+
+| GPU | Reading while braked | Share of maximum | Source |
+| --- | --- | --- | --- |
+| A100 | 288 MHz | 20.4% of 1410 MHz | [Microsoft, POLCA paper](https://arxiv.org/abs/2308.12908), [maximum clock](https://forums.developer.nvidia.com/t/power-consumption-of-gpus-does-not-go-above-100w-nvidia-smi/256737) |
+| V100 | 360 MHz at 97% utilization | 24.7% of 1455 MHz | [NVIDIA forum](https://forums.developer.nvidia.com/t/hw-power-brake-slowdown/72351) |
+| V100 | 103.59 W at 97% utilization | 41.4% of 250 W | Same post |
+
+As a cross-check, an [RTX A5000 report](https://forums.developer.nvidia.com/t/low-performance-when-training-nn-and-power-consumption-bounded/311185) describes braked cards stuck below 500 MHz under load. It is not used in the calculation.
+
+```
+clock: 1980 * (288 / 1410 + 360 / 1455) / 2 = 447 MHz, rounded to 450
+power: 700 * 103.59 / 250 = 290 W
+```
+
 ## Classification
 
 | Class | How it is detected | What it means | First checks |
 | --- | --- | --- | --- |
-| `HW_POWER_BRAKE` | Bit `0x80` or `HW_Power_Brake` in throttle reasons | Emergency PSU/PDB/CPLD `PWR_BRK#` (<100 µs hardware signal) | PSU redundancy, PDB rails / Bianca supply voltage, BMC SEL for OCP or rail droop |
+| `HW_POWER_BRAKE` | Bit `0x80` or `HW_Power_Brake` in throttle reasons | Emergency PSU/PDB/CPLD `PWR_BRK#` signal that cuts the clocks in hardware | PSU redundancy, PDB rails / Bianca supply voltage, BMC SEL for OCP or rail droop |
 | `THERMAL_SLOWDOWN` | Bit `0x20` or `0x40` / `Thermal_Slowdown`, or GPU temp >= slowdown threshold while SM clock drops and power falls well below the limit | Cooling or airflow clamp | Do not RMA the GPU. Air-cooled H100/H200: `ipmitool sdr type Fan`, intake, TIM/heatsink. Liquid-cooled GB200/GB300: inlet/outlet delta-T, cold-plate sensors, QD seating, CDU flow |
 | `SW_POWER_CAP` | Bit `0x04` / `SW_Power_Cap`, or a cool GPU hugging >=95% of a reduced power limit with a reduced SM clock | Software or rack power cap | Fleet Power Manager / Redfish `PowerLimit` logs, Slurm job power profile (`nvidia-smi -pl`), PSU/PDB shelf policy |
 | `HW_SLOWDOWN_UNKNOWN` | Bit `0x08` with no `0x20`, `0x40` or `0x80` | The hardware cut the clocks and no bit names the cause. It can be a short power spike or a harmless clock change | Fewer than 3 readings in a row: watch. 3 or more: drain, then BMC SEL, cold boot, re-seat and swap test, one at a time. The threshold is `inferred` |

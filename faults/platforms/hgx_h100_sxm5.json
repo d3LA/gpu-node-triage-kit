@@ -1,0 +1,118 @@
+{
+  "id": "hgx_h100_sxm5",
+  "title": "8-GPU HGX H100 SXM5 compute node",
+  "facts": {
+    "max_power_limit_w": {
+      "value": 700,
+      "evidence": {
+        "label": "documented",
+        "sources": [
+          "https://www.nvidia.com/en-us/data-center/h100/"
+        ],
+        "note": "Up to 700 W, configurable."
+      }
+    },
+    "gpu_link": {
+      "value": "NV18",
+      "evidence": {
+        "label": "documented",
+        "sources": [
+          "https://developer.nvidia.com/blog/nvidia-hopper-architecture-in-depth/"
+        ],
+        "note": "H100 includes 18 fourth-generation NVLink links."
+      }
+    },
+    "full_clock_mhz": {
+      "value": 1980,
+      "evidence": {
+        "label": "synthetic",
+        "note": "Healthy clock under load used across the lab. Real clocks vary with the workload."
+      }
+    },
+    "max_operating_temp_c": {
+      "value": 83,
+      "evidence": {
+        "label": "synthetic",
+        "note": "Lab threshold, as printed in the Day 1 sample dump."
+      }
+    },
+    "slowdown_temp_c": {
+      "value": 85,
+      "evidence": {
+        "label": "synthetic",
+        "note": "Lab threshold, as printed in the Day 1 sample dump."
+      }
+    },
+    "memory_temp_offset_c": {
+      "value": 8,
+      "evidence": {
+        "label": "synthetic",
+        "note": "HBM is written as 8 C above the GPU."
+      }
+    },
+    "step_compute_ms": {
+      "value": 70,
+      "evidence": {
+        "label": "synthetic",
+        "note": "Lab training step."
+      }
+    },
+    "step_sync_ms": {
+      "value": 15,
+      "evidence": {
+        "label": "synthetic",
+        "note": "Lab All-Reduce time."
+      }
+    }
+  },
+  "healthy_samples": {
+    "temperature_gpu_c": [
+      60,
+      61,
+      62,
+      61,
+      63,
+      62,
+      60,
+      61,
+      62,
+      63,
+      61,
+      60,
+      62,
+      61,
+      63,
+      62,
+      61,
+      60,
+      62,
+      61
+    ],
+    "power_draw_w": [
+      665.2,
+      668.4,
+      671.1,
+      666.8,
+      674.5,
+      669.0,
+      667.3,
+      672.8,
+      675.6,
+      670.2,
+      666.1,
+      673.9,
+      677.0,
+      668.7,
+      671.4,
+      665.8,
+      669.5,
+      674.1,
+      670.8,
+      667.6
+    ],
+    "evidence": {
+      "label": "synthetic",
+      "note": "One reading per minute under load. The pattern repeats."
+    }
+  }
+}

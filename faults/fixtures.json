@@ -1,0 +1,37 @@
+{
+  "platform": "hgx_h100_sxm5",
+  "files": {
+    "fixtures/day2_throttle/gpu_telemetry_60m.csv": {
+      "format": "lab_csv",
+      "start": "2026-12-27 10:00:00",
+      "segments": [
+        { "healthy": 20 },
+        { "fault": "thermal_slowdown" },
+        { "healthy": 10, "temperature_gpu_c": [80, 62] },
+        { "fault": "sw_power_cap" },
+        { "healthy": 5 }
+      ]
+    },
+    "fixtures/day2_throttle/hw_power_brake.csv": {
+      "format": "lab_csv",
+      "start": "2026-12-27 11:00:00",
+      "segments": [{ "healthy": 3 }, { "fault": "hw_power_brake" }, { "healthy": 2 }]
+    },
+    "fixtures/day2_throttle/nvidia_smi_query_gpu.csv": {
+      "format": "nvidia_smi_csv",
+      "start": "2026-12-27 10:00:00",
+      "segments": [
+        { "healthy": 2, "temperature_gpu_c": [61, 62] },
+        { "fault": "thermal_slowdown", "last": 2 },
+        { "fault": "sw_power_cap", "last": 1 }
+      ]
+    },
+    "fixtures/day1_h100_r04u12/nvidia_smi_topo.txt": { "format": "topology" },
+    "fixtures/healthy_h100_r04u12/nvidia_smi_topo.txt": { "format": "topology" },
+    "fixtures/warn_h100_r04u12/nvidia_smi_topo.txt": { "format": "topology" },
+    "fixtures/day1_h100_r04u12/nvidia_smi_topo_degraded.txt": {
+      "format": "topology",
+      "fault": "rail_off_pix"
+    }
+  }
+}

@@ -1,0 +1,138 @@
+{
+  "id": "hw_power_brake",
+  "title": "The power system tells the GPUs to brake",
+  "platform": "hgx_h100_sxm5",
+  "kind": "telemetry",
+  "samples": 3,
+  "origin": {
+    "scope": "compute node",
+    "part": "Power delivery: PSU, power distribution board or facility feed",
+    "evidence": {
+      "label": "documented",
+      "sources": [
+        "https://docs.nvidia.com/deploy/nvml-api/620/api/group__nvmlClocksEventReasons.html",
+        "https://github.com/NVIDIA/NVSentinel/issues/1666"
+      ],
+      "note": "NVML names the system power supply as an example. The NVSentinel report traces a real case to a datacenter power event."
+    }
+  },
+  "signals": [
+    {
+      "field": "event_reasons",
+      "value": [
+        "HW_SLOWDOWN",
+        "HW_POWER_BRAKE_SLOWDOWN"
+      ],
+      "shown_by": "nvidia-smi --query-gpu=timestamp,temperature.gpu,power.draw,power.limit,clocks.sm,clocks_throttle_reasons.active --format=csv",
+      "evidence": {
+        "label": "documented",
+        "sources": [
+          "https://docs.nvidia.com/deploy/nvidia-smi/index.html",
+          "https://github.com/NVIDIA/NVSentinel/issues/1666"
+        ],
+        "note": "Mask 0x88. The NVSentinel report lists 136 (0x88) as observed on a GB200 NVL72 cluster."
+      }
+    },
+    {
+      "field": "temperature_gpu_c",
+      "value": [
+        63,
+        62,
+        61
+      ],
+      "shown_by": "nvidia-smi --query-gpu=timestamp,temperature.gpu,power.draw,power.limit,clocks.sm,clocks_throttle_reasons.active --format=csv",
+      "evidence": {
+        "label": "synthetic",
+        "note": "The GPU cools slightly once power drops."
+      }
+    },
+    {
+      "field": "clocks_sm_mhz",
+      "value": 450,
+      "shown_by": "nvidia-smi --query-gpu=timestamp,temperature.gpu,power.draw,power.limit,clocks.sm,clocks_throttle_reasons.active --format=csv",
+      "evidence": {
+        "label": "inferred",
+        "note": "No public H100 reading found. Scaled from two real ones: an A100 brakes to 288 MHz (20.4% of its 1410 MHz maximum) and a V100 to 360 MHz (24.7% of its 1455 MHz maximum). That gives 404 to 490 MHz on a 1980 MHz GPU, and 450 is near the middle.",
+        "calculation": "1980 * (288 / 1410 + 360 / 1455) / 2 = 447.2",
+        "sources": [
+          "https://arxiv.org/abs/2308.12908",
+          "https://forums.developer.nvidia.com/t/hw-power-brake-slowdown/72351",
+          "https://forums.developer.nvidia.com/t/power-consumption-of-gpus-does-not-go-above-100w-nvidia-smi/256737"
+        ]
+      }
+    },
+    {
+      "field": "power_draw_w",
+      "value": 290.0,
+      "shown_by": "nvidia-smi --query-gpu=timestamp,temperature.gpu,power.draw,power.limit,clocks.sm,clocks_throttle_reasons.active --format=csv",
+      "evidence": {
+        "label": "inferred",
+        "note": "No public H100 reading found. Scaled from a V100 that drew 103.59 W of its 250 W limit at 97% utilization while braked.",
+        "calculation": "700 * 103.59 / 250 = 290",
+        "sources": [
+          "https://forums.developer.nvidia.com/t/hw-power-brake-slowdown/72351"
+        ]
+      }
+    },
+    {
+      "field": "power_limit_w",
+      "value": 700.0,
+      "shown_by": "nvidia-smi --query-gpu=timestamp,temperature.gpu,power.draw,power.limit,clocks.sm,clocks_throttle_reasons.active --format=csv",
+      "evidence": {
+        "label": "documented",
+        "sources": [
+          "https://www.nvidia.com/en-us/data-center/h100/"
+        ],
+        "note": "A brake does not change the configured limit."
+      }
+    }
+  ],
+  "layers": {
+    "L0": {
+      "effect": "The hardware cuts the core clock by a factor of 2 or more.",
+      "evidence": {
+        "label": "documented",
+        "sources": [
+          "https://docs.nvidia.com/deploy/nvml-api/620/api/group__nvmlClocksEventReasons.html"
+        ]
+      }
+    },
+    "L1": {
+      "effect": "nvidia-smi shows HW Slowdown and HW Power Brake Slowdown together.",
+      "evidence": {
+        "label": "documented",
+        "sources": [
+          "https://docs.nvidia.com/deploy/nvidia-smi/index.html"
+        ]
+      }
+    },
+    "L2": {
+      "effect": "No link change expected.",
+      "evidence": {
+        "label": "inferred",
+        "note": "The brake acts on GPU clocks. No source found that shows a link change."
+      }
+    },
+    "L3": {
+      "effect": "Compute stretches to 308 ms on every braked GPU.",
+      "evidence": {
+        "label": "inferred",
+        "note": "Assumes compute time scales with 1 / SM clock.",
+        "calculation": "70 * 1980 / 450 = 308"
+      }
+    },
+    "L4": {
+      "effect": "The training step grows from 85 ms to 323 ms, close to four times slower.",
+      "evidence": {
+        "label": "inferred",
+        "note": "Assumes compute time scales with 1 / SM clock.",
+        "calculation": "70 * 1980 / 450 + 15 = 323"
+      }
+    }
+  },
+  "expected": {
+    "command": "gpu-triage throttle",
+    "verdict": "HW_POWER_BRAKE",
+    "next_action": "Check PSU redundancy, the power distribution board and the BMC SEL."
+  }
+}

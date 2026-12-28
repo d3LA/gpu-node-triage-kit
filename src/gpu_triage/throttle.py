@@ -26,7 +26,7 @@ HW_SLOWDOWN_DRAIN_READINGS = 3
 HW_POWER_BRAKE_STEPS = {
     "summary": (
         "HW_POWER_BRAKE is an emergency PSU/PDB/CPLD PWR_BRK# event "
-        "(<100 us hardware signal). Do not treat this as a thermal RMA."
+        "that cuts the clocks in hardware. Do not treat this as a thermal RMA."
     ),
     "actions": [
         "Check PSU redundancy and that every PSU in the shelf is online.",

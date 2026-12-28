@@ -7,6 +7,14 @@ GPU4    NV18    NV18    NV18    NV18     X      NV18    NV18    NV18    SYS     
 GPU5    NV18    NV18    NV18    NV18    NV18     X      NV18    NV18    SYS     SYS     SYS     SYS     NODE    PIX     NODE    NODE    56-111          1
 GPU6    NV18    NV18    NV18    NV18    NV18    NV18     X      NV18    SYS     SYS     SYS     SYS     NODE    NODE    PIX     NODE    56-111          1
 GPU7    NV18    NV18    NV18    NV18    NV18    NV18    NV18     X      SYS     SYS     SYS     SYS     NODE    NODE    NODE    PIX     56-111          1
+NIC0    PIX     NODE    NODE    NODE    SYS     SYS     SYS     SYS      X      NODE    NODE    NODE    SYS     SYS     SYS     SYS
+NIC1    NODE    PIX     NODE    NODE    SYS     SYS     SYS     SYS     NODE     X      NODE    NODE    SYS     SYS     SYS     SYS
+NIC2    NODE    NODE    PIX     NODE    SYS     SYS     SYS     SYS     NODE    NODE     X      NODE    SYS     SYS     SYS     SYS
+NIC3    NODE    NODE    NODE    SYS     SYS     SYS     SYS     SYS     NODE    NODE    NODE     X      SYS     SYS     SYS     SYS
+NIC4    SYS     SYS     SYS     SYS     PIX     NODE    NODE    NODE    SYS     SYS     SYS     SYS      X      NODE    NODE    NODE
+NIC5    SYS     SYS     SYS     SYS     NODE    PIX     NODE    NODE    SYS     SYS     SYS     SYS     NODE     X      NODE    NODE
+NIC6    SYS     SYS     SYS     SYS     NODE    NODE    PIX     NODE    SYS     SYS     SYS     SYS     NODE    NODE     X      NODE
+NIC7    SYS     SYS     SYS     SYS     NODE    NODE    NODE    PIX     SYS     SYS     SYS     SYS     NODE    NODE    NODE     X
 
 Legend:
   X    = Self
@@ -18,7 +26,11 @@ Legend:
   NV#  = Connection traversing a bonded set of # NVLinks
 
 NIC Legend:
-  NIC0: mlx5_0 (400Gb/s InfiniBand HCA)   NIC4: mlx5_4 (400Gb/s InfiniBand HCA)
-  NIC1: mlx5_1 (400Gb/s InfiniBand HCA)   NIC5: mlx5_5 (400Gb/s InfiniBand HCA)
-  NIC2: mlx5_2 (400Gb/s InfiniBand HCA)   NIC6: mlx5_6 (400Gb/s InfiniBand HCA)
-  NIC3: mlx5_3 (400Gb/s InfiniBand HCA)   NIC7: mlx5_7 (400Gb/s InfiniBand HCA)
+  NIC0: mlx5_0
+  NIC1: mlx5_1
+  NIC2: mlx5_2
+  NIC3: mlx5_3
+  NIC4: mlx5_4
+  NIC5: mlx5_5
+  NIC6: mlx5_6
+  NIC7: mlx5_7
