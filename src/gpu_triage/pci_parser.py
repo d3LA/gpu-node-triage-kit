@@ -38,9 +38,23 @@ def parse_lspci(text: str) -> dict[str, PciNic]:
 
 
 def compare_nics(healthy: dict[str, PciNic], now: dict[str, PciNic]) -> NicCheck:
-    """Compare a dump from now with one saved while the compute node was healthy."""
-    working = {address for address, nic in now.items() if nic.answers}
-    gone = [nic for address, nic in healthy.items() if nic.answers and address not in working]
-    added = working - set(healthy)
-    # Every new address may be an old card whose bus number moved.
-    return NicCheck(gone=gone, lost=max(0, len(gone) - len(added)), moved=bool(added))
+    """Compare a dump from now with one saved while the compute node was healthy.
+
+    Cards are compared model by model, so a new card of another model cannot hide
+    a lost one. Once a model shows up at a new address its old addresses mean
+    nothing, and only the number of cards can say whether one is lost.
+    """
+    before = [nic for nic in healthy.values() if nic.answers]
+    after = [nic for nic in now.values() if nic.answers]
+    seen_now = {nic.address for nic in after}
+    gone = [nic for nic in before if nic.address not in seen_now]
+    moved_models = {nic.name for nic in after if nic.address not in healthy}
+    moved_models &= {nic.name for nic in gone}
+
+    missing = [nic for nic in gone if nic.name not in moved_models]
+    lost = len(missing)
+    for model in moved_models:
+        count_before = sum(nic.name == model for nic in before)
+        count_after = sum(nic.name == model for nic in after)
+        lost += max(0, count_before - count_after)
+    return NicCheck(missing=missing, lost=lost, moved=bool(moved_models))
