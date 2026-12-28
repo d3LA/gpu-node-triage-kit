@@ -140,6 +140,43 @@ The kit cannot catch every case. If one NIC was moved to another slot, no new co
 
 The kit reads one snapshot, so it does not count checks in a row.
 
+## When an NVLink fails
+
+One failed NVLink is not documented to turn a GPU pair into `SYS`. On an HGX H100, `nvidia-smi nvlink -s` shows that link as inactive. If a whole NVSwitch is unavailable, new CUDA jobs fail to start.
+
+The kit reads `topo -m` only. It cannot see one inactive link or the error counters yet, so it prints the steps for a person to follow:
+
+```
+second reading still inactive
+        |
+      drain (running jobs finish)
+        |
+save the evidence -> find the far end -> reset -> burn-in under real load
+                                                        |
+                                   compare the error counters before and after
+                                        |                              |
+                                  back to the pool              replace the part
+```
+
+| New errors during the burn-in | NVIDIA DCGM | Call |
+| --- | --- | --- |
+| None | Pass | Back to the pool, keep watching that link |
+| Fewer than 100 CRC errors per second | One check warns, a stricter one fails | Longer test. Replace the part if they keep climbing |
+| 100 or more CRC errors per second | Fail | Replace the part |
+| Any replay or recovery error | Fail | Replace the part |
+| An inactive link | Fail | Replace the part |
+
+If a link drops again after a passed burn-in, the part is a test escape: it is bad and the test missed it. Replace it.
+
+| Claim | Label | Source |
+| --- | --- | --- |
+| What a failed link and an unavailable NVSwitch look like on an HGX H100 | `documented` | [Fabric Manager guide](https://docs.nvidia.com/datacenter/tesla/fabric-manager-user-guide/index.html) |
+| No inactive link is allowed. Drain, reset the GPU, restart the OS, then service | `documented` | [NVIDIA health checks](https://docs.nvidia.com/health-validation/reference/checks/nvlink) |
+| The error limits | `documented` | [DCGM thresholds](https://github.com/NVIDIA/DCGM/blob/master/common/ErrorThresholds/error_thresholds.yaml.in) |
+| `dcgmi diag -r 4` takes under 2.25 hours on 8 Hopper GPUs. NVBandwidth is off by default and the NCCL tests are skipped until they are installed | `documented` | [DCGM Diagnostics](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/dcgm-diagnostics.html) |
+| Comparing GPUs to find the bad side, and a reset clearing clues | `inferred` | Not tested on a real server |
+| Which errors mean "replace the part" | The maintainer's rule | NVIDIA's limits only say pass or fail |
+
 ## Fixtures
 
 | Path | Contents |
@@ -149,7 +186,7 @@ The kit reads one snapshot, so it does not count checks in a row.
 | `fixtures/day1_h100_r04u12/nvidia_smi_q_thermal_ecc_full.txt` | Nested ECC layout closer to stock `nvidia-smi -q` |
 | `fixtures/day1_h100_r04u12/nvidia_smi_topo.txt` | Healthy `NV18` + `PIX` rails |
 | `fixtures/day1_h100_r04u12/nvidia_smi_topo_degraded.txt` | NIC 3 in the wrong slot, so `GPU3<->NIC3` reads `NODE` |
-| `fixtures/day1_h100_r04u12/nvidia_smi_topo_nvlink_down.txt` | `GPU2<->GPU6` falls from `NV18` to `SYS` |
+| `fixtures/day1_h100_r04u12/nvidia_smi_topo_pair_not_nv.txt` | Synthetic. `GPU2<->GPU6` reads `SYS`, to check that the kit flags a GPU pair without NVLink. No source says a failed NVLink looks like this |
 | `fixtures/nic_missing_h100_r04u12/` | Synthetic. `topo -m` without GPU 3's NIC and the other NICs renumbered, plus `lspci -D` from before, after, and after with a new card added |
 | `fixtures/healthy_h100_r04u12/` | All-healthy query, summary, and topology |
 | `fixtures/warn_h100_r04u12/` | GPU 2 WARN: 84 C, correctable ECC, SW Power Cap |

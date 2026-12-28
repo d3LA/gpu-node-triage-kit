@@ -36,6 +36,25 @@ PHYSICAL_STEPS = [
     "If the known good card is missing too, suspect the slot, the riser or the PCIe switch.",
 ]
 
+# The maintainer's rule: find the cause before a reset clears the clues, then
+# prove the repair under a real load. The limits come from NVIDIA DCGM.
+NVLINK_STEPS = [
+    "Read every link with `nvidia-smi nvlink -s` and take a second reading. Drain the compute node "
+    "if a link is still inactive.",
+    "Before any reset, save `nvidia-bug-report.sh`, `dmesg` and the error counters from "
+    "`nvidia-smi nvlink -e`.",
+    "Find the far end with `nvidia-smi nvlink -R`. Links down on one GPU point to that GPU or its "
+    "connection. Links down on several GPUs to one NVSwitch point to that NVSwitch.",
+    "Reset the GPU, then restart the server if the link is still down.",
+    "Run a burn-in with `dcgmi diag -r 4 -p nvbandwidth.is_allowed=true` and the NCCL tests "
+    "installed, then loop an NCCL all-reduce test.",
+    "Compare the counters before and after. Replace the failed part after any replay or recovery "
+    "error, 100 or more CRC errors per second or another inactive link. For fewer CRC errors, run "
+    "a longer test and replace the part if they keep climbing.",
+    "Return the compute node to the pool if it passes and keep watching that link. If it drops "
+    "again, replace the part.",
+]
+
 
 def _gpu_index(name: str) -> int:
     match = re.search(r"(\d+)$", name)
@@ -124,16 +143,18 @@ def classify_topology(matrix: TopoMatrix, pci: NicCheck | None = None) -> Topolo
                 continue
             link = row.get(dst, "MISSING")
             if not NVLINK_RE.match(link):
+                steps = NVLINK_STEPS if nvlink_ok else []
                 nvlink_ok = False
                 findings.append(
                     Finding(
                         code="NVLINK_NOT_NV",
                         severity="FAIL",
                         message=(
-                            f"{src}<->{dst} is {link}, expected NV# bonded NVLink "
-                            "(SYS/NODE/PHB means the GPUs fell back to PCIe/UPI)"
+                            f"{src}<->{dst} is {link}, expected NV# bonded NVLink; "
+                            "read each link with `nvidia-smi nvlink -s`"
                         ),
                         gpu_index=_gpu_index(src),
+                        steps=steps,
                     )
                 )
 

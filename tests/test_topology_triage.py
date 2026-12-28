@@ -50,11 +50,43 @@ def test_nic_on_the_other_numa_node_fails_with_sys(day1_topo: str) -> None:
     assert "SMP interconnect" in messages
 
 
-def test_nvlink_fallback_to_sys_fails(day1_dir) -> None:
-    text = (day1_dir / "nvidia_smi_topo_nvlink_down.txt").read_text(encoding="utf-8")
+def test_gpu_pair_without_nvlink_fails(day1_dir) -> None:
+    text = (day1_dir / "nvidia_smi_topo_pair_not_nv.txt").read_text(encoding="utf-8")
     result = classify_topology(parse_topo(text))
     assert result.status == "FAIL"
     assert result.nvlink_ok is False
     messages = " ".join(finding.message for finding in result.findings)
     assert "GPU2" in messages and "GPU6" in messages
     assert "SYS" in messages
+
+
+def test_nvlink_message_does_not_claim_a_fallback(day1_dir) -> None:
+    text = (day1_dir / "nvidia_smi_topo_pair_not_nv.txt").read_text(encoding="utf-8")
+    result = classify_topology(parse_topo(text))
+    for finding in result.findings:
+        assert "fell back" not in finding.message
+        assert "nvidia-smi nvlink -s" in finding.message
+
+
+def test_nvlink_steps_save_evidence_before_any_reset(day1_dir) -> None:
+    text = (day1_dir / "nvidia_smi_topo_pair_not_nv.txt").read_text(encoding="utf-8")
+    findings = classify_topology(parse_topo(text)).findings
+    with_steps = [finding for finding in findings if finding.steps]
+    assert len(findings) == 2
+    assert with_steps == findings[:1], "the steps are printed once, not once per GPU pair"
+
+    steps = with_steps[0].steps
+
+    def position(text: str) -> int:
+        return next(number for number, step in enumerate(steps) if text in step)
+
+    assert position("second reading") < position("nvidia-bug-report.sh")
+    assert position("nvidia-bug-report.sh") < position("Reset the GPU")
+    assert position("Reset the GPU") < position("dcgmi diag -r 4")
+    assert position("dcgmi diag -r 4") < position("Return the compute node")
+    assert "nvbandwidth.is_allowed=true" in steps[position("dcgmi diag -r 4")]
+    assert "NCCL" in steps[position("dcgmi diag -r 4")]
+
+
+def test_healthy_topology_has_no_nvlink_steps(day1_topo: str) -> None:
+    assert not any(finding.steps for finding in classify_topology(parse_topo(day1_topo)).findings)
