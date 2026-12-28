@@ -66,4 +66,4 @@ A matrix has to agree with itself, or no real server could print it:
 
 ## Not generated yet
 
-The Day 1 `nvidia-smi -q` dumps, the summary tables and `nvidia_smi_topo_nvlink_down.txt` are still written by hand.
+The Day 1 `nvidia-smi -q` dumps, the summary tables and `nvidia_smi_topo_pair_not_nv.txt` are still written by hand.
