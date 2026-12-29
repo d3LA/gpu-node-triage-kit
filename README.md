@@ -13,6 +13,9 @@ src/gpu_triage/
   query_parser.py          TEMPERATURE / POWER / ECC query parser
   topo_parser.py           nvidia-smi topo -m matrix parser
   pci_parser.py            lspci -D parser and healthy-versus-now comparison
+  nvlink_parser.py         nvidia-smi nvlink -s and -e parser
+  nvlink.py                link state and new errors between two readings
+  nvlink_report.py         NVLink text and --json
   thermal_ecc.py           HEALTHY | WARN | DRAIN_THERMAL | DRAIN_RMA
   topology.py              NV# mesh + 1:1 PIX GPU-to-NIC rail checks
   engine.py                node verdict + Slurm drain command
@@ -33,7 +36,7 @@ Runtime is Python 3.10+ with zero third-party dependencies. `pytest` is the only
 
 | Module | Scope | Status |
 | --- | --- | --- |
-| 01 | 8-GPU H100 thermal / ECC / row-remap and PIX rail-aligned topology | shipped |
+| 01 | 8-GPU H100 thermal / ECC / row-remap, PIX rail-aligned topology and NVLink state | shipped |
 | 02 | Power and thermal throttling diagnostics from 1-minute CSV telemetry | **this release** |
 | 03 | InfiniBand link health and NCCL all-reduce regression | planned |
 | 04 | `nvidia-smi dmon` and DCGM field watches for thermal soak | planned |
@@ -84,6 +87,17 @@ gpu-triage triage \
   --pci   fixtures/nic_missing_h100_r04u12/lspci_nic_gone.txt \
   --pci-baseline fixtures/nic_missing_h100_r04u12/lspci_healthy.txt
 ```
+
+One NVLink down. Save each reading with `(nvidia-smi nvlink -s; nvidia-smi nvlink -e) > first.txt`. One reading is a watch. The same link inactive in a second reading is a drain:
+
+```bash
+gpu-triage nvlink --node gpu-h100-r04u12 \
+  fixtures/nvlink_h100_r04u12/link_down_first.txt \
+  fixtures/nvlink_h100_r04u12/link_down_second.txt \
+  --seconds 60
+```
+
+The rules and sources are in [modules/01_h100_node_triage/README.md](modules/01_h100_node_triage/README.md#when-an-nvlink-fails).
 
 ## Sample output
 

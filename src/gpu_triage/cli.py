@@ -9,6 +9,9 @@ from pathlib import Path
 from gpu_triage import __version__
 from gpu_triage.engine import build_report
 from gpu_triage.errors import ParseError
+from gpu_triage.nvlink import build_nvlink_report
+from gpu_triage.nvlink_parser import parse_nvlink
+from gpu_triage.nvlink_report import render_nvlink_human, render_nvlink_json
 from gpu_triage.pci_parser import compare_nics, parse_lspci
 from gpu_triage.report import render_human, render_json
 from gpu_triage.throttle import (
@@ -33,7 +36,8 @@ def build_parser() -> argparse.ArgumentParser:
         prog="gpu-triage",
         description=(
             "Triage an NVIDIA GPU node from nvidia-smi query and topology dumps, "
-            "or classify power/thermal throttling from 1-minute telemetry CSV."
+            "classify power/thermal throttling from 1-minute telemetry CSV, "
+            "or check NVLink state and error counters."
         ),
     )
     parser.add_argument("--version", action="version", version=f"gpu-triage {__version__}")
@@ -89,6 +93,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="Expected SM clock in MHz (default: 1980)",
     )
 
+    nvlink = sub.add_parser("nvlink", help="Check NVLink state and error counters")
+    nvlink.add_argument("--node", required=True, help="Slurm NodeName, e.g. gpu-h100-r04u12")
+    nvlink.add_argument(
+        "first",
+        help="Path to a reading: the output of `nvidia-smi nvlink -s` and `nvidia-smi nvlink -e`",
+    )
+    nvlink.add_argument("second", nargs="?", help="Path to a second reading, taken later")
+    nvlink.add_argument(
+        "--seconds", type=float, help="Seconds between the two readings, to work out the CRC rate"
+    )
+    nvlink.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON instead of the NVLink report",
+    )
+
     # Allow `gpu-triage --node ...` without the subcommand for on-call speed.
     parser.add_argument("--node", help=argparse.SUPPRESS)
     parser.add_argument("--query", help=argparse.SUPPRESS)
@@ -118,12 +138,35 @@ def _run_throttle(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_nvlink(args: argparse.Namespace) -> int:
+    try:
+        # One reading passed twice would look like a confirmed failure.
+        if args.second and Path(args.first).resolve() == Path(args.second).resolve():
+            raise ParseError("the first and second reading are the same file")
+        first = parse_nvlink(_read(args.first))
+        second = parse_nvlink(_read(args.second)) if args.second else None
+        report = build_nvlink_report(args.node, first, second, args.seconds)
+    except ParseError as exc:
+        print(f"gpu-triage: {exc}", file=sys.stderr)
+        return 2
+
+    sys.stdout.write(render_nvlink_json(report) if args.json else render_nvlink_human(report))
+    return 1 if report.verdict.value == "FAIL" else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
     if args.command == "throttle":
         return _run_throttle(args)
+
+    if args.command == "nvlink":
+        if args.seconds is not None and not args.second:
+            parser.error("--seconds is the time between two readings, so pass both")
+        if args.seconds is not None and args.seconds <= 0:
+            parser.error("--seconds must be more than 0")
+        return _run_nvlink(args)
 
     node = getattr(args, "node", None)
     query = getattr(args, "query", None)

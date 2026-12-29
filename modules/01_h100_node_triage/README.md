@@ -144,7 +144,35 @@ The kit reads one snapshot, so it does not count checks in a row.
 
 One failed NVLink is not documented to turn a GPU pair into `SYS`. On an HGX H100, `nvidia-smi nvlink -s` shows that link as inactive. If a whole NVSwitch is unavailable, new CUDA jobs fail to start.
 
-The kit reads `topo -m` only. It cannot see one inactive link or the error counters yet, so it prints the steps for a person to follow:
+`gpu-triage nvlink` reads the state of every link and the error counters:
+
+```bash
+(nvidia-smi nvlink -s; nvidia-smi nvlink -e) > first.txt
+sleep 60
+(nvidia-smi nvlink -s; nvidia-smi nvlink -e) > second.txt
+gpu-triage nvlink --node gpu-h100-r04u12 first.txt second.txt --seconds 60
+```
+
+| What the readings show | Verdict | Finding |
+| --- | --- | --- |
+| 18 active links on every GPU and no errors | `PASS` | None |
+| An inactive link in one reading | `WARN`, watch | `NVLINK_INACTIVE_ONCE` |
+| The same link inactive in both readings | `FAIL`, drain | `NVLINK_INACTIVE` |
+| A link that was inactive and is active again | `WARN`, watch | `NVLINK_CAME_BACK` |
+| A link below 26.562 GB/s | `WARN`, watch | `NVLINK_SLOW` |
+| Errors in a single reading | `WARN`, watch | `NVLINK_ERRORS_UNDATED` |
+| A new replay or recovery error | `FAIL`, drain | `NVLINK_NEW_ERRORS` |
+| 100 or more new CRC errors per second on one GPU | `FAIL`, drain | `NVLINK_CRC_HIGH` |
+| Fewer new CRC errors | `WARN`, watch | `NVLINK_CRC_LOW` |
+| Errors from before the first reading and none new | `PASS` | `NVLINK_OLD_ERRORS` |
+
+The counters run until something resets them. A total on its own cannot say whether the errors came today or last month, so new errors between two readings decide. NVIDIA DCGM compares a time window in the same way.
+
+The rate is an average over the time between the readings. A short burst looks small in a long gap, so keep the gap near one minute unless you are comparing a burn-in.
+
+The check covers H100 and H200 SXM GPUs. It refuses H100 PCIe and NVL cards, which leave some links unused, and Blackwell GPUs, which print other counters.
+
+After a drain, follow the steps the kit prints:
 
 ```
 second reading still inactive
@@ -173,6 +201,14 @@ If a link drops again after a passed burn-in, the part is a test escape: it is b
 | What a failed link and an unavailable NVSwitch look like on an HGX H100 | `documented` | [Fabric Manager guide](https://docs.nvidia.com/datacenter/tesla/fabric-manager-user-guide/index.html) |
 | No inactive link is allowed. Drain, reset the GPU, restart the OS, then service | `documented` | [NVIDIA health checks](https://docs.nvidia.com/health-validation/reference/checks/nvlink) |
 | The error limits | `documented` | [DCGM thresholds](https://github.com/NVIDIA/DCGM/blob/master/common/ErrorThresholds/error_thresholds.yaml.in) |
+| DCGM subtracts the start of a time window from its end, one GPU at a time | `documented` | [DCGM source](https://github.com/NVIDIA/DCGM/blob/master/modules/health/DcgmHealthWatch.cpp), `MonitorNVLink4Fields` |
+| The limit of 100 also fits the CRC column in `nvidia-smi nvlink -e` | `inferred` | DCGM reads two CRC counters and `nvidia-smi` prints one |
+| 18 links on an H100, each at 26.562 GB/s or more | `documented` | [NVIDIA health checks](https://docs.nvidia.com/health-validation/reference/checks/nvlink) |
+| The H200 SXM has the same limits as the H100 | `inferred` | Same NVLink generation. NVIDIA's page does not list the H200 |
+| What the three counters count, and `nvidia-smi nvlink -re` sets them to zero | `documented` | [nvidia-smi manual](https://manpages.ubuntu.com/manpages/resolute/man1/nvidia-smi.1.html) |
+| A total since boot can keep an alert on long after the link recovered | `documented` as one user's report on GB200 | [NVSentinel issue 1990](https://github.com/NVIDIA/NVSentinel/issues/1990) |
+| The layout of the `-e` output on an H100 | `documented` as one user's sample | [ml-engineering guide](https://github.com/stas00/ml-engineering/blob/master/compute/accelerator/nvidia/debug.md) |
+| The text `<inactive>` for a link that is down | `documented` as one user's sample on a GV100 | [NVIDIA forum](https://forums.developer.nvidia.com/t/nv-link-setup-troubleshooting-and-nv-link-status-output-help/112851) |
 | `dcgmi diag -r 4` takes under 2.25 hours on 8 Hopper GPUs. NVBandwidth is off by default and the NCCL tests are skipped until they are installed | `documented` | [DCGM Diagnostics](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/dcgm-diagnostics.html) |
 | Comparing GPUs to find the bad side, and a reset clearing clues | `inferred` | Not tested on a real server |
 | Which errors mean "replace the part" | The maintainer's rule | NVIDIA's limits only say pass or fail |
@@ -188,6 +224,7 @@ If a link drops again after a passed burn-in, the part is a test escape: it is b
 | `fixtures/day1_h100_r04u12/nvidia_smi_topo_degraded.txt` | NIC 3 in the wrong slot, so `GPU3<->NIC3` reads `NODE` |
 | `fixtures/day1_h100_r04u12/nvidia_smi_topo_pair_not_nv.txt` | Synthetic. `GPU2<->GPU6` reads `SYS`, to check that the kit flags a GPU pair without NVLink. No source says a failed NVLink looks like this |
 | `fixtures/nic_missing_h100_r04u12/` | Synthetic. `topo -m` without GPU 3's NIC and the other NICs renumbered, plus `lspci -D` from before, after, and after with a new card added |
+| `fixtures/nvlink_h100_r04u12/` | Synthetic. `nvlink -s` and `-e` output: healthy, link 7 on GPU 3 inactive in two readings and 240 CRC errors on GPU 5. The files leave out the counters of the inactive link, because no source shows what `-e` prints for one |
 | `fixtures/healthy_h100_r04u12/` | All-healthy query, summary, and topology |
 | `fixtures/warn_h100_r04u12/` | GPU 2 WARN: 84 C, correctable ECC, SW Power Cap |
 
