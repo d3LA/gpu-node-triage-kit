@@ -23,10 +23,32 @@ The other six GPUs sit near 60 C, ~660–670 W, ECC counters at zero. Topology o
 | Status | Meaning | Node action |
 | --- | --- | --- |
 | `HEALTHY` | Thermals, clocks-event reasons, and HBM ECC inside limits | Keep |
-| `WARN` | Correctable ECC, SW Power Cap, GPU temp at/above max operating but below slowdown, or elevated HBM temp | Watch, do not drain |
+| `WARN` | Correctable ECC, SW Power Cap, GPU temp at/above max operating but below slowdown, no T.Limit margin left or elevated HBM temp | Watch, do not drain |
 | `WARN` with `recheck` | HW Power Brake Slowdown, or HW Slowdown with no flag that names the cause | Watch and take another reading now. One snapshot is weak evidence, so the next reading backs the drain decision |
-| `DRAIN_THERMAL` | SW/HW thermal slowdown, GPU temp at/above slowdown, or HBM at/above memory max operating temp | Drain |
+| `DRAIN_THERMAL` | SW/HW thermal slowdown, GPU temp at/above slowdown, T.Limit margin at/below the slowdown margin or HBM at/above memory max operating temp | Drain |
 | `DRAIN_RMA` | Uncorrectable DRAM ECC, remapped-row uncorrectable count, or remapping failure | Drain and RMA the GPU |
+
+### Temperature limits on a real H100
+
+The Day 1 dump prints limits such as `GPU Slowdown Temp : 85 C`. A real H100 or H200 prints the margin that is left, called T.Limit:
+
+```
+        GPU Current Temp                               : 59 C
+        GPU T.Limit Temp                               : 26 C
+        GPU Slowdown T.Limit Temp                      : -2 C
+        GPU Max Operating T.Limit Temp                 : 0 C
+```
+
+| Rule | With limits | With margins | Label |
+| --- | --- | --- | --- |
+| `DRAIN_THERMAL` | temp >= slowdown temp | margin <= slowdown margin | `inferred` |
+| `WARN` | temp >= max operating temp | margin <= max operating margin | `inferred` |
+
+NVIDIA describes T.Limit as the current margin to the maximum operating temperature. At 0 C or lower the GPU may optimize its clock for thermal conditions, and at the slowdown margin the hardware may do so ([nvidia-smi manual](https://docs.nvidia.com/deploy/nvidia-smi/index.html)). The kit applies its two temperature rules to these margins. The margin shows how hot the GPU is. The slowdown flags show if the clocks dropped.
+
+The temperature and the margin do not add up to one fixed limit. In the four files here the sum is 85 C to 87 C.
+
+For the HBM these GPUs print a limit as a margin and no current margin to compare it with. The kit uses its own HBM limits there: `WARN` at 85 C and `DRAIN_THERMAL` at 95 C. Label: `synthetic`, lab values that no NVIDIA source backs yet.
 
 A missing NIC has its own rule: see [When a NIC disappears](#when-a-nic-disappears).
 
@@ -225,6 +247,7 @@ If a link drops again after a passed burn-in, the part is a test escape: it is b
 | `fixtures/day1_h100_r04u12/nvidia_smi_topo_pair_not_nv.txt` | Synthetic. `GPU2<->GPU6` reads `SYS`, to check that the kit flags a GPU pair without NVLink. No source says a failed NVLink looks like this |
 | `fixtures/nic_missing_h100_r04u12/` | Synthetic. `topo -m` without GPU 3's NIC and the other NICs renumbered, plus `lspci -D` from before, after, and after with a new card added |
 | `fixtures/nvlink_h100_r04u12/` | Synthetic. `nvlink -s` and `-e` output: healthy, link 7 on GPU 3 inactive in two readings and 240 CRC errors on GPU 5. The files leave out the counters of the inactive link, because no source shows what `-e` prints for one |
+| `fixtures/public_captures/` | Real H100 and H200 output from a public project, with four driver versions. [Source and license](../../fixtures/public_captures/README.md) |
 | `fixtures/healthy_h100_r04u12/` | All-healthy query, summary, and topology |
 | `fixtures/warn_h100_r04u12/` | GPU 2 WARN: 84 C, correctable ECC, SW Power Cap |
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from gpu_triage.models import STATUS_RANK, GpuQueryRecord, GpuStatus, GpuTriage
 
-# H100 HBM3 memory max operating temp is typically 95 C.
+# synthetic: lab limits for the HBM. The GPU's own limit replaces 95 C when it prints one.
 DEFAULT_MEMORY_WARN_C = 85
 DEFAULT_MEMORY_DRAIN_C = 95
 CORRECTABLE_WARN_THRESHOLD = 1
@@ -101,6 +101,9 @@ def classify_gpu(record: GpuQueryRecord) -> GpuTriage:
     mem_temp = record.memory_temp_c
     slowdown = record.slowdown_temp_c
     max_op = record.max_operating_temp_c
+    margin = record.tlimit_c
+    slowdown_margin = record.slowdown_tlimit_c
+    max_op_margin = record.max_operating_tlimit_c
     mem_max = record.memory_max_operating_temp_c or DEFAULT_MEMORY_DRAIN_C
 
     if sw_thermal:
@@ -112,6 +115,11 @@ def classify_gpu(record: GpuQueryRecord) -> GpuTriage:
     if gpu_temp is not None and slowdown is not None and gpu_temp >= slowdown:
         status = _worse(status, GpuStatus.DRAIN_THERMAL)
         reasons.append(f"GPU temp {gpu_temp} C >= slowdown temp {slowdown} C")
+    # inferred: the two temperature rules, applied to the margin that T.Limit prints. NVIDIA
+    # says the clocks "may" drop at this margin, so it shows the heat and a flag shows the drop.
+    if margin is not None and slowdown_margin is not None and margin <= slowdown_margin:
+        status = _worse(status, GpuStatus.DRAIN_THERMAL)
+        reasons.append(f"GPU T.Limit margin {margin} C <= slowdown margin {slowdown_margin} C")
     if mem_temp is not None and mem_temp >= mem_max:
         status = _worse(status, GpuStatus.DRAIN_THERMAL)
         reasons.append(f"HBM temp {mem_temp} C >= memory max operating temp {mem_max} C")
@@ -129,6 +137,11 @@ def classify_gpu(record: GpuQueryRecord) -> GpuTriage:
             status = _worse(status, GpuStatus.WARN)
             reasons.append(
                 f"GPU temp {gpu_temp} C >= max operating temp {max_op} C (below slowdown)"
+            )
+        if margin is not None and max_op_margin is not None and margin <= max_op_margin:
+            status = _worse(status, GpuStatus.WARN)
+            reasons.append(
+                f"GPU T.Limit margin {margin} C <= max operating margin {max_op_margin} C"
             )
         if mem_temp is not None and mem_temp >= DEFAULT_MEMORY_WARN_C:
             status = _worse(status, GpuStatus.WARN)
@@ -185,6 +198,9 @@ def classify_gpu(record: GpuQueryRecord) -> GpuTriage:
         "memory_temp_c": record.memory_temp_c,
         "slowdown_temp_c": record.slowdown_temp_c,
         "max_operating_temp_c": record.max_operating_temp_c,
+        "tlimit_c": record.tlimit_c,
+        "slowdown_tlimit_c": record.slowdown_tlimit_c,
+        "max_operating_tlimit_c": record.max_operating_tlimit_c,
         "power_draw_w": record.power_draw_w,
         "power_limit_w": record.power_limit_w,
         "sw_thermal_slowdown": record.sw_thermal_slowdown,
