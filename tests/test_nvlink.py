@@ -1,0 +1,344 @@
+"""NVLink state and error counters from `nvidia-smi nvlink -s` and `-e`.
+
+The maintainer's rules: an inactive link needs a second reading before a drain,
+and new errors between two readings decide, never the totals on their own.
+"""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from gpu_triage.cli import main
+from gpu_triage.errors import ParseError
+from gpu_triage.nvlink import build_nvlink_report
+from gpu_triage.nvlink_parser import parse_nvlink
+
+NODE = "gpu-h100-r04u12"
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "nvlink_h100_r04u12"
+
+
+def _read(name: str) -> str:
+    return (FIXTURES / name).read_text(encoding="utf-8")
+
+
+@pytest.fixture
+def healthy() -> str:
+    return _read("healthy.txt")
+
+
+@pytest.fixture
+def down() -> str:
+    return _read("link_down_first.txt")
+
+
+def _count(text: str, gpu: int, link: int, kind: str, value: int) -> str:
+    """Set one error counter, such as GPU 5, link 12, "CRC"."""
+    lines = text.splitlines()
+    current = None
+    for number, line in enumerate(lines):
+        if line.startswith("GPU "):
+            current = int(line.split(":")[0].split()[1])
+        elif current == gpu and line.strip().startswith(f"Link {link}: {kind} Errors:"):
+            lines[number] = f"\t Link {link}: {kind} Errors: {value}"
+            return "\n".join(lines) + "\n"
+    raise AssertionError("counter not found")
+
+
+def _status_only(text: str) -> str:
+    """Keep the `-s` half of a reading."""
+    return text[: text.index("GPU 0:", 10)]
+
+
+def _set_state(text: str, gpu: int, link: int, state: str) -> str:
+    start = text.index(f"GPU {gpu}:")
+    line = text.index(f"Link {link}: ", start)
+    return f"{text[:line]}Link {link}: {state}{text[text.index(chr(10), line):]}"
+
+
+def _report(first: str, second: str | None = None, seconds: float | None = None):
+    after = parse_nvlink(second) if second else None
+    return build_nvlink_report(NODE, parse_nvlink(first), after, seconds)
+
+
+def _codes(report) -> list[str]:
+    return [finding.code for finding in report.findings]
+
+
+# Parsing
+
+
+def test_healthy_fixture_has_18_active_links_on_8_gpus(healthy: str) -> None:
+    gpus = parse_nvlink(healthy)
+    assert [gpu.index for gpu in gpus] == list(range(8))
+    assert all(list(gpu.links) == list(range(18)) for gpu in gpus)
+    assert {speed for gpu in gpus for speed in gpu.links.values()} == {26.562}
+    assert all(len(gpu.errors) == 18 for gpu in gpus)
+
+
+def test_inactive_link_is_read_as_no_speed(down: str) -> None:
+    links = parse_nvlink(down)[3].links
+    assert [link for link, speed in links.items() if speed is None] == [7]
+
+
+def test_blank_state_counts_as_inactive(down: str) -> None:
+    """Web pages drop `<inactive>` because it looks like an HTML tag."""
+    links = parse_nvlink(down.replace("<inactive>", ""))[3].links
+    assert links[7] is None
+
+
+def test_all_links_inactive_message_marks_every_link() -> None:
+    text = (
+        "GPU 0: NVIDIA H100 80GB HBM3 (UUID: GPU-a)\n"
+        "NVML: Unable to retrieve NVLink information as all links are inActive\n"
+    )
+    assert set(parse_nvlink(text)[0].links.values()) == {None}
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("", "empty"),
+        ("hello\n", "nvlink -s"),
+        ("GPU 0: NVIDIA H100 80GB HBM3 (UUID: GPU-a)\n\t Link 0: CRC Errors: 0\n", "nvlink -s"),
+        ("GPU 0: NVIDIA H100 PCIe (UUID: GPU-a)\n\t Link 0: 26.562 GB/s\n", "H100 PCIe"),
+        ("GPU 0: NVIDIA H200 NVL (UUID: GPU-a)\n\t Link 0: 26.562 GB/s\n", "H200 NVL"),
+        ("GPU 0: NVIDIA B200 (UUID: GPU-a)\n\t Link 0: 53.125 GB/s\n", "B200"),
+        ("GPU 0: NVIDIA H100 80GB HBM3 (UUID: GPU-a)\n\t Link 0: Sleep\n", "Sleep"),
+    ],
+)
+def test_input_the_check_cannot_judge_is_refused(text: str, message: str) -> None:
+    with pytest.raises(ParseError, match=message):
+        parse_nvlink(text)
+
+
+def test_far_end_output_in_the_same_file_is_skipped(healthy: str) -> None:
+    far_end = "GPU 0: NVIDIA H100 80GB HBM3 (UUID: GPU-00000000-0000-4000-8000-000000000000)\n"
+    far_end += "\t Link 0: Remote Device 00000008:00:00.0: Link 29\n"
+    assert parse_nvlink(healthy + far_end) == parse_nvlink(healthy)
+
+
+def test_two_readings_in_one_file_are_refused(healthy: str) -> None:
+    status = _status_only(healthy)
+    for text in (healthy + healthy, status + status):
+        with pytest.raises(ParseError, match="separate files"):
+            parse_nvlink(text)
+
+
+def test_two_servers_in_one_file_are_refused(healthy: str) -> None:
+    status = _status_only(healthy)
+    other_server = healthy[len(status) :].replace("UUID: GPU-0", "UUID: GPU-1")
+    with pytest.raises(ParseError, match="different GPUs"):
+        parse_nvlink(status + other_server)
+
+
+# Link state
+
+
+def test_healthy_node_passes(healthy: str) -> None:
+    report = _report(healthy)
+    assert report.verdict.value == "PASS"
+    assert report.findings == []
+
+
+def test_one_inactive_reading_is_watch(down: str) -> None:
+    report = _report(down)
+    assert report.verdict.value == "WARN"
+    assert _codes(report) == ["NVLINK_INACTIVE_ONCE"]
+    assert report.findings[0].gpu_index == 3
+    assert "Link 7" in report.findings[0].message
+    assert report.drain_command is None
+
+
+def test_same_link_inactive_twice_is_a_drain(down: str) -> None:
+    report = _report(down, _read("link_down_second.txt"), 60)
+    assert report.verdict.value == "FAIL"
+    assert _codes(report) == ["NVLINK_INACTIVE"]
+    assert "GPU3" in report.drain_command
+    evidence = next(i for i, step in enumerate(report.steps) if "nvidia-bug-report.sh" in step)
+    reset = next(i for i, step in enumerate(report.steps) if step.startswith("Reset the GPU"))
+    assert evidence < reset
+
+
+def test_link_that_drops_between_readings_needs_one_more(healthy: str, down: str) -> None:
+    report = _report(healthy, down, 60)
+    assert report.verdict.value == "WARN"
+    assert _codes(report) == ["NVLINK_INACTIVE_ONCE"]
+
+
+def test_different_links_down_are_not_two_readings_of_one_link(healthy: str, down: str) -> None:
+    report = _report(down, _set_state(healthy, 3, 9, "<inactive>"), 60)
+    assert report.verdict.value == "WARN"
+    assert set(_codes(report)) == {"NVLINK_INACTIVE_ONCE", "NVLINK_CAME_BACK"}
+
+
+def test_link_that_comes_back_is_not_a_pass(healthy: str, down: str) -> None:
+    report = _report(down, healthy, 60)
+    assert report.verdict.value == "WARN"
+    assert _codes(report) == ["NVLINK_CAME_BACK"]
+
+
+def test_slow_link_is_not_a_pass(healthy: str) -> None:
+    report = _report(_set_state(healthy, 0, 4, "13.281 GB/s"))
+    assert report.verdict.value == "WARN"
+    assert _codes(report) == ["NVLINK_SLOW"]
+
+
+def test_link_missing_from_the_text_is_not_a_drain(healthy: str) -> None:
+    cut = healthy.replace("\t Link 17: 26.562 GB/s\n", "", 1)
+    report = _report(cut, cut, 60)
+    assert report.verdict.value == "WARN"
+    assert _codes(report) == ["NVLINK_NOT_LISTED"]
+
+
+# Error counters
+
+
+def test_one_reading_cannot_date_an_error(healthy: str) -> None:
+    report = _report(_count(healthy, 5, 12, "Replay", 9))
+    assert report.verdict.value == "WARN"
+    assert _codes(report) == ["NVLINK_ERRORS_UNDATED"]
+
+
+@pytest.mark.parametrize("kind", ["Replay", "Recovery"])
+def test_one_new_replay_or_recovery_error_is_a_drain(healthy: str, kind: str) -> None:
+    report = _report(healthy, _count(healthy, 5, 12, kind, 1), 600)
+    assert report.verdict.value == "FAIL"
+    assert _codes(report) == ["NVLINK_NEW_ERRORS"]
+    assert f"1 new {kind.lower()} error" in report.findings[0].message
+    assert "GPU5" in report.drain_command
+
+
+@pytest.mark.parametrize(
+    ("errors", "code", "verdict"),
+    [
+        (1, "NVLINK_CRC_LOW", "WARN"),
+        (5999, "NVLINK_CRC_LOW", "WARN"),
+        (6000, "NVLINK_CRC_HIGH", "FAIL"),
+    ],
+)
+def test_crc_errors_are_judged_by_rate(healthy: str, errors: int, code: str, verdict: str) -> None:
+    """60 seconds at 100 errors per second is 6000 errors."""
+    report = _report(healthy, _count(healthy, 5, 12, "CRC", errors), 60)
+    assert _codes(report) == [code]
+    assert report.verdict.value == verdict
+
+
+def test_crc_rate_adds_up_every_link_of_one_gpu(healthy: str) -> None:
+    after = _count(_count(healthy, 5, 12, "CRC", 3000), 5, 13, "CRC", 3000)
+    assert _codes(_report(healthy, after, 60)) == ["NVLINK_CRC_HIGH"]
+
+
+def test_crc_errors_on_two_gpus_are_not_added_together(healthy: str) -> None:
+    after = _count(_count(healthy, 5, 12, "CRC", 3000), 6, 12, "CRC", 3000)
+    assert _codes(_report(healthy, after, 60)) == ["NVLINK_CRC_LOW", "NVLINK_CRC_LOW"]
+
+
+def test_crc_errors_without_a_time_stay_on_watch(healthy: str) -> None:
+    report = _report(healthy, _count(healthy, 5, 12, "CRC", 10**6))
+    assert _codes(report) == ["NVLINK_CRC_NO_RATE"]
+    assert report.verdict.value == "WARN"
+    assert "--seconds" in report.findings[0].message
+
+
+def test_old_errors_with_none_new_pass_and_stay_visible(healthy: str) -> None:
+    old = _count(healthy, 5, 12, "Recovery", 10)
+    report = _report(old, old, 600)
+    assert report.verdict.value == "PASS"
+    assert _codes(report) == ["NVLINK_OLD_ERRORS"]
+
+
+def test_counters_that_restarted_count_from_zero(healthy: str) -> None:
+    before = _count(healthy, 5, 12, "Replay", 40)
+    report = _report(before, _count(healthy, 5, 12, "Replay", 2), 600)
+    assert report.verdict.value == "FAIL"
+    assert "2 new replay errors" in report.findings[0].message
+
+
+def test_status_without_counters_says_so(healthy: str) -> None:
+    report = _report(_status_only(healthy))
+    assert report.verdict.value == "PASS"
+    assert report.errors_read is False
+
+
+def test_counters_missing_from_the_first_reading_cannot_be_compared(healthy: str) -> None:
+    report = _report(_status_only(healthy), _count(healthy, 5, 12, "Replay", 1), 600)
+    assert _codes(report) == ["NVLINK_ERRORS_UNDATED"]
+
+
+# Comparing two readings
+
+
+def test_readings_from_two_servers_are_refused(healthy: str) -> None:
+    with pytest.raises(ParseError, match="different GPUs"):
+        _report(healthy, healthy.replace("UUID: GPU-0", "UUID: GPU-1"), 60)
+
+
+def test_gpu_gone_from_the_second_reading_is_not_a_pass(healthy: str) -> None:
+    second = "".join(
+        f"GPU {block}" for block in healthy.split("GPU ")[1:] if not block.startswith("7:")
+    )
+    report = _report(healthy, second, 60)
+    assert report.verdict.value == "WARN"
+    assert _codes(report) == ["GPU_NOT_LISTED"]
+    assert report.findings[0].gpu_index == 7
+
+
+def test_worst_finding_decides(healthy: str, down: str) -> None:
+    report = _report(down, _count(down, 5, 12, "CRC", 1), 60)
+    assert report.verdict.value == "FAIL"
+    assert set(_codes(report)) == {"NVLINK_INACTIVE", "NVLINK_CRC_LOW"}
+
+
+# Command line
+
+
+def _paths(*names: str) -> list[str]:
+    return [str(FIXTURES / name) for name in names]
+
+
+@pytest.mark.parametrize(
+    ("args", "code", "text"),
+    [
+        (_paths("healthy.txt"), 0, "TRIAGE PASS"),
+        (_paths("link_down_first.txt"), 0, "ACTION  watch"),
+        (
+            _paths("link_down_first.txt", "link_down_second.txt"),
+            1,
+            f"scontrol update NodeName={NODE} State=drain",
+        ),
+        ([*_paths("healthy.txt", "crc_errors_second.txt"), "--seconds", "600"], 0, "0.4 per second"),
+    ],
+)
+def test_cli_exit_codes(args: list[str], code: int, text: str, capsys) -> None:
+    assert main(["nvlink", "--node", NODE, *args]) == code
+    assert text in capsys.readouterr().out
+
+
+def test_cli_json(capsys) -> None:
+    readings = _paths("link_down_first.txt", "link_down_second.txt")
+    assert main(["nvlink", "--node", NODE, *readings, "--json"]) == 1
+    data = json.loads(capsys.readouterr().out)
+    assert data["verdict"] == "FAIL"
+    assert data["gpus"][3]["inactive_links"] == [7]
+    assert data["findings"][0]["code"] == "NVLINK_INACTIVE"
+
+
+def test_cli_refuses_the_same_file_twice(capsys) -> None:
+    """One reading passed twice would look like a confirmed failure."""
+    assert main(["nvlink", "--node", NODE, *_paths("link_down_first.txt") * 2]) == 2
+    assert "same file" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("seconds", ["0", "-5"])
+def test_cli_refuses_an_impossible_time(seconds: str) -> None:
+    readings = _paths("healthy.txt", "crc_errors_second.txt")
+    with pytest.raises(SystemExit) as exit_info:
+        main(["nvlink", "--node", NODE, *readings, "--seconds", seconds])
+    assert exit_info.value.code == 2
+
+
+def test_cli_refuses_a_time_with_one_reading() -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        main(["nvlink", "--node", NODE, *_paths("healthy.txt"), "--seconds", "60"])
+    assert exit_info.value.code == 2

@@ -127,6 +127,34 @@ class TriageReport:
     summary_counts: dict[str, int]
 
 
+@dataclass
+class NvlinkGpu:
+    """One GPU in an `nvidia-smi nvlink` reading.
+
+    links: speed in GB/s for each link, or None when the link is inactive.
+    errors: the replay, recovery and crc counters for each link.
+    """
+
+    index: int
+    name: str
+    uuid: str | None
+    links: dict[int, float | None] = field(default_factory=dict)
+    errors: dict[int, dict[str, int]] = field(default_factory=dict)
+
+
+@dataclass
+class NvlinkReport:
+    node: str
+    verdict: NodeVerdict
+    gpus: list[NvlinkGpu]
+    findings: list[Finding]
+    steps: list[str]
+    readings: int
+    seconds: float | None
+    errors_read: bool
+    drain_command: str | None
+
+
 class ThrottleClass(str, Enum):
     HEALTHY = "HEALTHY"
     SW_POWER_CAP = "SW_POWER_CAP"

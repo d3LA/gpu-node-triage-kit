@@ -38,9 +38,7 @@ PHYSICAL_STEPS = [
 
 # The maintainer's rule: find the cause before a reset clears the clues, then
 # prove the repair under a real load. The limits come from NVIDIA DCGM.
-NVLINK_STEPS = [
-    "Read every link with `nvidia-smi nvlink -s` and take a second reading. Drain the compute node "
-    "if a link is still inactive.",
+NVLINK_REPAIR_STEPS = [
     "Before any reset, save `nvidia-bug-report.sh`, `dmesg` and the error counters from "
     "`nvidia-smi nvlink -e`.",
     "Find the far end with `nvidia-smi nvlink -R`. Links down on one GPU point to that GPU or its "
@@ -53,6 +51,11 @@ NVLINK_STEPS = [
     "a longer test and replace the part if they keep climbing.",
     "Return the compute node to the pool if it passes and keep watching that link. If it drops "
     "again, replace the part.",
+]
+NVLINK_STEPS = [
+    "Read every link with `nvidia-smi nvlink -s` and take a second reading. Drain the compute node "
+    "if a link is still inactive.",
+    *NVLINK_REPAIR_STEPS,
 ]
 
 
