@@ -266,6 +266,38 @@ def test_counters_missing_from_the_first_reading_cannot_be_compared(healthy: str
     assert _codes(report) == ["NVLINK_ERRORS_UNDATED"]
 
 
+# The next reading
+
+
+@pytest.mark.parametrize("fault", ["inactive", "slow", "counted"])
+def test_one_reading_asks_for_a_second(healthy: str, down: str, fault: str) -> None:
+    first = {
+        "inactive": down,
+        "slow": _set_state(healthy, 0, 4, "13.281 GB/s"),
+        "counted": _count(healthy, 5, 12, "Replay", 1),
+    }[fault]
+    take, compare = _report(first).steps
+    assert take.startswith("Take a second reading") and "> second.txt" in take
+    assert "first.txt second.txt" in compare
+
+
+@pytest.mark.parametrize("fault", ["inactive", "slow", "counted", "new GPU"])
+def test_two_readings_ask_for_a_third(healthy: str, down: str, fault: str) -> None:
+    """The third reading has its own file, so the second one stays for the comparison."""
+    without_gpu_3 = "".join(
+        f"GPU {block}" for block in healthy.split("GPU ")[1:] if not block.startswith("3:")
+    )
+    first, second = {
+        "inactive": (healthy, down),
+        "slow": (healthy, _set_state(healthy, 0, 4, "13.281 GB/s")),
+        "counted": (_status_only(healthy), _count(healthy, 5, 12, "Replay", 1)),
+        "new GPU": (without_gpu_3, down),
+    }[fault]
+    take, compare = _report(first, second, 60).steps
+    assert take.startswith("Take another reading") and "> third.txt" in take
+    assert "second.txt third.txt" in compare
+
+
 # Comparing two readings
 
 

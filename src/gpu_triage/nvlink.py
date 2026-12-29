@@ -20,6 +20,11 @@ SECOND_READING_STEPS = [
     "Take a second reading: `(nvidia-smi nvlink -s; nvidia-smi nvlink -e) > second.txt`",
     "Compare the two: `gpu-triage nvlink --node NODE first.txt second.txt --seconds SECONDS`",
 ]
+# After two readings, the next one is compared with the latest, so that one has to stay.
+THIRD_READING_STEPS = [
+    "Take another reading: `(nvidia-smi nvlink -s; nvidia-smi nvlink -e) > third.txt`",
+    "Compare the last two: `gpu-triage nvlink --node NODE second.txt third.txt --seconds SECONDS`",
+]
 CAME_BACK_STEPS = [
     "Save `nvidia-bug-report.sh` and `dmesg` now, while they still show why the link dropped.",
     "Keep watching that link. An active link only shows that it is up now.",
@@ -45,7 +50,9 @@ def _key(gpu: NvlinkGpu) -> str:
     return gpu.uuid or f"GPU {gpu.index}"
 
 
-def _judge_links(gpu: NvlinkGpu, before: NvlinkGpu | None) -> list[Finding]:
+def _judge_links(
+    gpu: NvlinkGpu, before: NvlinkGpu | None, next_reading: list[str]
+) -> list[Finding]:
     found: list[Finding] = []
 
     def add(code: str, severity: str, links: list[int], text: str, steps: list[str]) -> None:
@@ -62,9 +69,9 @@ def _judge_links(gpu: NvlinkGpu, before: NvlinkGpu | None) -> list[Finding]:
     unlisted = [link for link in range(LINKS_PER_GPU) if link not in gpu.links]
 
     add("NVLINK_INACTIVE", "FAIL", both, "inactive in both readings", NVLINK_REPAIR_STEPS)
-    add("NVLINK_INACTIVE_ONCE", "WARN", once, "inactive in one reading", SECOND_READING_STEPS)
+    add("NVLINK_INACTIVE_ONCE", "WARN", once, "inactive in one reading", next_reading)
     add("NVLINK_CAME_BACK", "WARN", back, "inactive before and active now", CAME_BACK_STEPS)
-    add("NVLINK_SLOW", "WARN", slow, f"below {MIN_SPEED_GBPS} GB/s", SECOND_READING_STEPS)
+    add("NVLINK_SLOW", "WARN", slow, f"below {MIN_SPEED_GBPS} GB/s", next_reading)
     add(
         "NVLINK_NOT_LISTED",
         "WARN",
@@ -76,7 +83,7 @@ def _judge_links(gpu: NvlinkGpu, before: NvlinkGpu | None) -> list[Finding]:
 
 
 def _judge_errors(
-    gpu: NvlinkGpu, before: NvlinkGpu | None, seconds: float | None
+    gpu: NvlinkGpu, before: NvlinkGpu | None, seconds: float | None, next_reading: list[str]
 ) -> list[Finding]:
     total = sum(sum(counters.values()) for counters in gpu.errors.values())
     if not total:
@@ -90,7 +97,7 @@ def _judge_errors(
             f"{total} NVLink errors counted, but the counters run until they are reset, so one "
             "reading cannot show when they happened"
         )
-        return [finding("NVLINK_ERRORS_UNDATED", "WARN", message, SECOND_READING_STEPS)]
+        return [finding("NVLINK_ERRORS_UNDATED", "WARN", message, next_reading)]
 
     new = {"replay": 0, "recovery": 0, "crc": 0}
     links: dict[str, list[int]] = {kind: [] for kind in new}
@@ -140,6 +147,7 @@ def build_nvlink_report(
 ) -> NvlinkReport:
     gpus = second or first
     before = {_key(gpu): gpu for gpu in first} if second else {}
+    next_reading = THIRD_READING_STEPS if second else SECOND_READING_STEPS
     findings: list[Finding] = []
     if second:
         now = {_key(gpu) for gpu in second}
@@ -153,7 +161,8 @@ def build_nvlink_report(
                 )
     for gpu in gpus:
         old = before.get(_key(gpu))
-        findings += _judge_links(gpu, old) + _judge_errors(gpu, old, seconds)
+        findings += _judge_links(gpu, old, next_reading)
+        findings += _judge_errors(gpu, old, seconds, next_reading)
 
     severities = {finding.severity for finding in findings}
     verdict = next((v for v in (NodeVerdict.FAIL, NodeVerdict.WARN) if v.value in severities), None)
