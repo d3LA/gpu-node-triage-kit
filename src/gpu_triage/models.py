@@ -38,9 +38,15 @@ class GpuQueryRecord:
     shutdown_temp_c: int | None = None
     slowdown_temp_c: int | None = None
     max_operating_temp_c: int | None = None
+    # T.Limit: degrees left before the maximum operating temperature, and the margins at
+    # which the clocks may drop. GPUs that print these leave out the three limits above.
+    tlimit_c: int | None = None
+    slowdown_tlimit_c: int | None = None
+    max_operating_tlimit_c: int | None = None
     memory_temp_c: int | None = None
     memory_max_operating_temp_c: int | None = None
     power_draw_w: float | None = None
+    instant_power_draw_w: float | None = None
     power_limit_w: float | None = None
     sw_thermal_slowdown: bool | None = None
     hw_thermal_slowdown: bool | None = None

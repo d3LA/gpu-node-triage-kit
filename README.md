@@ -8,7 +8,7 @@ The kit turns raw `nvidia-smi` dumps into an on-call decision: keep the node, wa
 
 ```
 faults/                    one definition per fault, with a source or label on every number
-fixtures/                  nvidia-smi text dumps (lab + healthy baselines)
+fixtures/                  synthetic nvidia-smi text dumps, plus real ones in public_captures/
 src/gpu_triage/
   query_parser.py          TEMPERATURE / POWER / ECC query parser
   topo_parser.py           nvidia-smi topo -m matrix parser

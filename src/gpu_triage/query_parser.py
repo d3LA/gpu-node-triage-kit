@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 
 from gpu_triage.errors import ParseError
 from gpu_triage.models import GpuQueryRecord
@@ -11,18 +12,9 @@ GPU_HEADER = re.compile(
     r"^GPU\s+([0-9A-Fa-f]{8}:[0-9A-Fa-f]{2}:[0-9A-Fa-f]{2}\.[0-9A-Fa-f])"
     r"(?:\s+\(GPU\s+(\d+)[^)]*\))?"
 )
-KV_LINE = re.compile(r"^(\s*)(.+?)\s*:\s*(.*?)\s*$")
+KV_LINE = re.compile(r"^\s*(.+?)\s*:\s*(.*?)\s*$")
 INT_RE = re.compile(r"[-+]?\d+")
 FLOAT_RE = re.compile(r"[-+]?\d+(?:\.\d+)?")
-
-EVENT_REASON_FIELDS = {
-    "sw power cap": "sw_power_cap",
-    "sw thermal slowdown": "sw_thermal_slowdown",
-    "hw slowdown": "hw_slowdown",
-    "hw thermal slowdown": "hw_thermal_slowdown",
-    "hw power brake": "hw_power_brake",
-    "hw power brake slowdown": "hw_power_brake",
-}
 
 
 def _norm(key: str) -> str:
@@ -52,6 +44,68 @@ def _parse_active(value: str) -> bool | None:
     return None
 
 
+def _parse_text(value: str) -> str:
+    return value
+
+
+Reader = Callable[[str], object]
+
+# One row per value: the record field, how to read it and the names drivers print for it.
+FIELDS: list[tuple[str, Reader, tuple[str, ...]]] = [
+    ("product_name", _parse_text, ("product name",)),
+    ("uuid", _parse_text, ("gpu uuid", "product uuid", "uuid")),
+    ("gpu_temp_c", _parse_int, ("gpu current temp",)),
+    ("shutdown_temp_c", _parse_int, ("gpu shutdown temp",)),
+    ("slowdown_temp_c", _parse_int, ("gpu slowdown temp",)),
+    ("max_operating_temp_c", _parse_int, ("gpu max operating temp",)),
+    ("tlimit_c", _parse_int, ("gpu t.limit temp", "gpu current t.limit temp")),
+    ("slowdown_tlimit_c", _parse_int, ("gpu slowdown t.limit temp",)),
+    ("max_operating_tlimit_c", _parse_int, ("gpu max operating t.limit temp",)),
+    ("memory_temp_c", _parse_int, ("gpu memory current temp", "memory current temp")),
+    ("memory_max_operating_temp_c", _parse_int, ("memory max operating temp",)),
+    ("power_draw_w", _parse_float, ("average power draw", "power draw")),
+    ("instant_power_draw_w", _parse_float, ("instantaneous power draw",)),
+    ("power_limit_w", _parse_float, ("current power limit", "power limit")),
+    ("sw_power_cap", _parse_active, ("sw power cap",)),
+    ("sw_thermal_slowdown", _parse_active, ("sw thermal slowdown",)),
+    ("hw_slowdown", _parse_active, ("hw slowdown",)),
+    ("hw_thermal_slowdown", _parse_active, ("hw thermal slowdown",)),
+    ("hw_power_brake", _parse_active, ("hw power brake slowdown", "hw power brake")),
+    (
+        "volatile_dram_correctable",
+        _parse_int,
+        ("volatile dram correctable", "volatile dram correctable errors"),
+    ),
+    (
+        "volatile_dram_uncorrectable",
+        _parse_int,
+        ("volatile dram uncorrectable", "volatile dram uncorrectable errors"),
+    ),
+    (
+        "aggregate_dram_uncorrectable",
+        _parse_int,
+        ("aggregate dram uncorrectable", "aggregate dram uncorrectable errors"),
+    ),
+    ("remapped_rows_uncorrectable", _parse_int, ("uncorrectable error",)),
+    ("remapping_failure", _parse_active, ("remapping failure occurred",)),
+]
+BY_NAME = {name: (field, reader) for field, reader, names in FIELDS for name in names}
+
+# Two groups of names repeat under different headings. Each group follows its own headings,
+# so a stray line or a heading in the wrong place cannot hide the values of the other.
+ECC_COUNTS = {"dram correctable", "dram uncorrectable"}
+ECC_HEADINGS = {"volatile", "aggregate"}
+POWER_FIELDS = {"power_draw_w", "instant_power_draw_w", "power_limit_w"}
+GPU_POWER_HEADINGS = {"gpu power readings", "power readings"}
+OTHER_POWER_HEADINGS = {"gpu memory power readings", "module power readings"}
+ERROR_COUNTS = {
+    "volatile_dram_correctable",
+    "volatile_dram_uncorrectable",
+    "aggregate_dram_uncorrectable",
+    "remapped_rows_uncorrectable",
+}
+
+
 def parse_query(text: str) -> list[GpuQueryRecord]:
     """Parse a TEMPERATURE/POWER/ECC query dump into per-GPU records."""
     if not text or not text.strip():
@@ -59,8 +113,8 @@ def parse_query(text: str) -> list[GpuQueryRecord]:
 
     records: list[GpuQueryRecord] = []
     current: GpuQueryRecord | None = None
-    section = ""
-    ecc_scope = ""  # volatile | aggregate | ""
+    ecc_heading = ""
+    gpu_power = True
 
     for raw in text.splitlines():
         line = raw.rstrip()
@@ -74,8 +128,8 @@ def parse_query(text: str) -> list[GpuQueryRecord]:
             index = int(hinted) if hinted is not None else len(records)
             current = GpuQueryRecord(index=index, bus_id=bus_id)
             records.append(current)
-            section = ""
-            ecc_scope = ""
+            ecc_heading = ""
+            gpu_power = True
             continue
 
         if current is None:
@@ -83,65 +137,35 @@ def parse_query(text: str) -> list[GpuQueryRecord]:
 
         kv = KV_LINE.match(line)
         if not kv:
-            label = _norm(line)
-            if label in {"temperature", "gpu power readings", "clocks event reasons",
-                         "ecc errors", "remapped rows", "retired pages"}:
-                section = label
-                ecc_scope = ""
-            elif section == "ecc errors" and label in {"volatile", "aggregate"}:
-                ecc_scope = label
+            heading = _norm(line)
+            if heading in ECC_HEADINGS:
+                ecc_heading = heading
+            elif heading in GPU_POWER_HEADINGS | OTHER_POWER_HEADINGS:
+                gpu_power = heading in GPU_POWER_HEADINGS
             continue
 
-        indent, key, value = kv.group(1), kv.group(2), kv.group(3)
-        nkey = _norm(key)
+        # Newer drivers add this word to the names of fixed limits.
+        name = _norm(kv.group(1)).removesuffix(" specification")
+        if name in ECC_COUNTS:
+            name = f"{ecc_heading} {name}"
+        if name not in BY_NAME:
+            continue
+        field, reader = BY_NAME[name]
+        value = reader(kv.group(2))
+        # The time counters repeat some flag names with microseconds. A value that cannot be
+        # read never replaces one that could.
+        if value is None:
+            continue
+        before = getattr(current, field)
+        if field in POWER_FIELDS and (not gpu_power or before is not None):
+            continue  # GPU power comes first. Memory and module power use the same names.
+        if field in ERROR_COUNTS and before is not None:
+            value = max(before, value)  # A repeated count never erases an error.
+        setattr(current, field, value)
 
-        if nkey == "product name":
-            current.product_name = value
-        elif nkey in {"product uuid", "uuid"}:
-            current.uuid = value
-        elif nkey == "gpu current temp":
-            current.gpu_temp_c = _parse_int(value)
-        elif nkey == "gpu shutdown temp":
-            current.shutdown_temp_c = _parse_int(value)
-        elif nkey == "gpu slowdown temp":
-            current.slowdown_temp_c = _parse_int(value)
-        elif nkey == "gpu max operating temp":
-            current.max_operating_temp_c = _parse_int(value)
-        elif nkey in {"gpu memory current temp", "memory current temp"}:
-            current.memory_temp_c = _parse_int(value)
-        elif nkey == "memory max operating temp":
-            current.memory_max_operating_temp_c = _parse_int(value)
-        elif nkey == "power draw":
-            current.power_draw_w = _parse_float(value)
-        elif nkey in {"current power limit", "power limit"}:
-            current.power_limit_w = _parse_float(value)
-        elif nkey in EVENT_REASON_FIELDS:
-            # The time counters section repeats some of these names with
-            # microsecond values. Those must not overwrite Active or Not Active.
-            active = _parse_active(value)
-            if active is not None:
-                setattr(current, EVENT_REASON_FIELDS[nkey], active)
-        elif nkey in {"volatile dram correctable", "volatile dram correctable errors"}:
-            current.volatile_dram_correctable = _parse_int(value)
-        elif nkey in {"volatile dram uncorrectable", "volatile dram uncorrectable errors"}:
-            current.volatile_dram_uncorrectable = _parse_int(value)
-        elif nkey in {"aggregate dram uncorrectable", "aggregate dram uncorrectable errors"}:
-            current.aggregate_dram_uncorrectable = _parse_int(value)
-        elif nkey == "dram correctable" and section == "ecc errors":
-            if ecc_scope == "volatile":
-                current.volatile_dram_correctable = _parse_int(value)
-        elif nkey == "dram uncorrectable" and section == "ecc errors":
-            parsed = _parse_int(value)
-            if ecc_scope == "volatile":
-                current.volatile_dram_uncorrectable = parsed
-            elif ecc_scope == "aggregate":
-                current.aggregate_dram_uncorrectable = parsed
-        elif nkey == "uncorrectable error" and section == "remapped rows":
-            current.remapped_rows_uncorrectable = _parse_int(value)
-        elif nkey == "remapping failure occurred":
-            current.remapping_failure = _parse_active(value)
-
-        _ = indent
+    for record in records:
+        if record.power_draw_w is None:
+            record.power_draw_w = record.instant_power_draw_w
 
     if not records:
         raise ParseError("no GPU records found in nvidia-smi query dump")
