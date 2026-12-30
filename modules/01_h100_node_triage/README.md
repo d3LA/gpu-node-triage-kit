@@ -7,7 +7,7 @@ This module answers the first bridge-call questions:
 1. Is any GPU in thermal slowdown, and is the throttle state software or hardware?
 2. Is any GPU showing uncorrectable HBM ECC or a row-remap failure?
 3. Is the NVLink mesh still `NV18` all-to-all?
-4. Is each GPU still `PIX` to its rail-aligned InfiniBand HCA (`GPU0<->NIC0` … `GPU7<->NIC7`)?
+4. Does each GPU still have an InfiniBand HCA at `PIX` or `PXB`?
 
 ## Planted faults
 
@@ -117,11 +117,18 @@ Clearing counters, resetting the GPU, or “seeing if the next job survives” p
 On this HGX layout each GPU has a local ConnectX HCA on the same PCIe switch:
 
 - `PIX` — at most one PCIe bridge. GPUDirect RDMA stays on-rail; the NIC DMAs HBM without bouncing through the CPU or UPI.
+- `PXB`: several PCIe bridges, but still not the CPU's host bridge. This is the normal reading on a DGX H100.
 - `NODE` — crosses PCIe host bridges inside the same NUMA node. Extra latency, still local socket.
 - `PHB` — traverses the PCIe host bridge (typically the CPU root complex).
 - `SYS` — crosses the SMP interconnect between NUMA nodes (UPI). A rail on `SYS` means the NIC sits on the other CPU: NCCL/IB traffic hairpins across sockets, GPUDirect RDMA often falls off the fast path, and all-reduce tails spike even though `nvidia-smi` still shows the GPU as present.
 
-A healthy 8-rail node is 1:1: `GPU i` is `PIX` to `NIC i`, `NV18` to every other GPU. `NODE` between a GPU and a non-primary NIC on the same socket is expected. `SYS` from `GPU0–3` to `NIC4–7` is expected. `SYS` (or `NODE`/`PHB`) on the **primary** pair is a triage FAIL.
+**The rule:** a GPU passes when at least one NIC is `PIX` or `PXB` to it, whatever the NIC's number. A GPU whose closest NIC is `PHB`, `NODE` or `SYS` is a triage FAIL. `NODE` or `SYS` to all the other NICs is expected.
+
+The number does not count because it follows the order the system found the cards in, and storage cards get numbers too (`inferred`). On the DGX H100 in [NVIDIA's guide](https://docs.nvidia.com/dgx-basepod/deployment-guide-dgx-basepod/latest/nvlink.html), GPU 3 is `PXB` to NIC 5 and `NODE` to NIC 3 (`documented`). The limit is the one NCCL uses for GPUDirect RDMA by default: `netGdrLevel = PATH_PXB` in [paths.cc](https://github.com/NVIDIA/nccl/blob/master/src/graph/paths.cc) (`documented`).
+
+The rule cannot see a card that sits next to the wrong GPU as long as every GPU still has a near NIC. Compare the server with its slot map for that.
+
+In the Day 1 lab server the numbers do match: `GPU i` is `PIX` to `NIC i`.
 
 The degraded fixture `fixtures/day1_h100_r04u12/nvidia_smi_topo_degraded.txt` shows NIC 3 plugged into the wrong slot, so `GPU3<->NIC3` reads `NODE` instead of `PIX`.
 
@@ -144,7 +151,7 @@ own NIC: PIX                            own NIC: PIX
 other NICs: NODE                        other NICs: NODE
 ```
 
-For `SYS`, NIC 3 would have to be plugged into CPU 1, and then every link NIC 3 has would change. NVIDIA's [DGX H100 matrix](https://docs.nvidia.com/dgx-basepod/deployment-guide-dgx-basepod/latest/nvlink.html) follows the same pattern.
+For `SYS`, NIC 3 would have to be plugged into CPU 1, and then every link NIC 3 has would change. NVIDIA's [DGX H100 matrix](https://docs.nvidia.com/dgx-basepod/deployment-guide-dgx-basepod/latest/nvlink.html) follows the same pattern, with `PXB` for the own NIC.
 
 ## When a NIC disappears
 
@@ -166,7 +173,7 @@ Once drained, work from the least to the most impact, one part at a time, and ru
 
 **Which card is it?** The kit does not trust NIC numbers here. They follow the order the system found the cards in, so when NIC 3 disappears NIC 4 can become the new NIC 3 (`inferred`). It uses two things instead:
 
-- **The `PIX` links.** The GPU with no `PIX` NIC is the one that lost its card.
+- **The `PIX` and `PXB` links.** The GPU with neither is the one that lost its card.
 - **The PCIe address**, such as `0000:5e:00.0`. The kit compares `lspci -D` from now with a copy saved while the compute node was healthy.
 
 ### When the healthy copy is out of date

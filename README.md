@@ -18,7 +18,7 @@ src/gpu_triage/
   nvlink_report.py         NVLink text and --json
   completeness.py          what a verdict needs, and UNKNOWN when it is not there
   thermal_ecc.py           HEALTHY | WARN | UNKNOWN | DRAIN_THERMAL | DRAIN_RMA
-  topology.py              NV# mesh + 1:1 PIX GPU-to-NIC rail checks
+  topology.py              NV# mesh + a PIX or PXB NIC for every GPU
   engine.py                node verdict + Slurm drain command
   report.py                bridge-call text and --json
   throttle_parser.py       1-minute nvidia-smi CSV telemetry parser
@@ -126,7 +126,7 @@ GPU HEALTH
     - Aggregate DRAM Uncorrectable: 12
 
 TOPOLOGY  PASS  nvlink_ok=true  rail_aligned=true
-  - [TOPOLOGY_OK] NVLink mesh intact across 8 GPUs; 1:1 PIX rail alignment for 8 NICs
+  - [TOPOLOGY_OK] NVLink mesh intact across 8 GPUs; every GPU has a PIX or PXB NIC
     GPU0 -> NIC0  PIX  NUMA 0
     GPU7 -> NIC7  PIX  NUMA 1
 

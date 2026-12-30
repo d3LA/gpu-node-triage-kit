@@ -1,4 +1,4 @@
-"""Verify NVLink mesh health and 1:1 PIX GPU-to-NIC rail alignment."""
+"""Verify NVLink mesh health and that every GPU has a NIC close to it."""
 
 from __future__ import annotations
 
@@ -7,7 +7,12 @@ import re
 from gpu_triage.models import Finding, NicCheck, TopoMatrix, TopologyTriage
 
 NVLINK_RE = re.compile(r"^NV\d+$", re.IGNORECASE)
-FAR_LINKS = {"NODE", "PHB", "SYS", "PXB"}
+
+# The maintainer's rule: a GPU passes when at least one NIC is PIX or PXB to it, whatever the NIC's
+# number. Neither path crosses the CPU's host bridge, and NCCL allows GPUDirect RDMA up to PXB by
+# default. Both lists run from near to far.
+NEAR_LINKS = ("PIX", "PXB")
+FAR_LINKS = ("PHB", "NODE", "SYS")
 
 # The maintainer's rule: watch while the logs and data are being checked, and
 # drain once they point to physical work.
@@ -64,12 +69,30 @@ def _gpu_index(name: str) -> int:
     return int(match.group(1)) if match else -1
 
 
-def _missing_nic_finding(matrix: TopoMatrix, no_pix: list[str], pci: NicCheck | None) -> Finding:
+def _nics_at(matrix: TopoMatrix, gpu: str, links: tuple[str, ...]) -> list[str]:
+    """The NICs that reach this GPU over one of these links, in the order of the links."""
+    row = matrix.links.get(gpu, {})
+    return [nic for link in links for nic in matrix.nics if row.get(nic, "").upper() == link]
+
+
+def _rail(matrix: TopoMatrix, gpu: str, nic: str | None) -> dict:
+    return {
+        "gpu": gpu,
+        "gpu_index": _gpu_index(gpu),
+        "expected_nic": nic,
+        "expected_link": matrix.links.get(gpu, {}).get(nic, "MISSING") if nic else "MISSING",
+        "pix_nics": _nics_at(matrix, gpu, ("PIX",)),
+        "numa": matrix.numa_affinity.get(gpu),
+        "nic_legend": matrix.nic_legend.get(nic, "") if nic else "",
+    }
+
+
+def _missing_nic_finding(matrix: TopoMatrix, no_near: list[str], pci: NicCheck | None) -> Finding:
     """Say which GPU lost its NIC, and whether PCIe still sees the card."""
     message = f"{len(matrix.nics)} NICs listed for {len(matrix.gpus)} GPUs"
-    if no_pix:
-        message += f"; no PIX NIC for {', '.join(no_pix)}"
-    gpu_index = _gpu_index(no_pix[0]) if len(no_pix) == 1 else None
+    if no_near:
+        message += f"; no PIX or PXB NIC for {', '.join(no_near)}"
+    gpu_index = _gpu_index(no_near[0]) if len(no_near) == 1 else None
 
     if pci is None:
         return Finding("NIC_MISSING", "WARN", message, gpu_index, steps=CHECK_PCIE_STEPS)
@@ -93,53 +116,72 @@ def _missing_nic_finding(matrix: TopoMatrix, no_pix: list[str], pci: NicCheck | 
     return Finding("NIC_OFF_PCIE", "FAIL", message, gpu_index, bus_id, steps=PHYSICAL_STEPS)
 
 
-def _match_rails_by_pix(
+def _check_rails(
     matrix: TopoMatrix, pci: NicCheck | None
 ) -> tuple[list[Finding], list[dict]]:
-    """With a NIC missing, the numbers no longer line up, so go by the PIX links."""
-    rail_map: list[dict] = []
-    for src in matrix.gpus:
-        row = matrix.links.get(src, {})
-        pix_nics = [nic for nic in matrix.nics if row.get(nic, "").upper() == "PIX"]
-        nic = pix_nics[0] if pix_nics else None
-        rail_map.append(
-            {
-                "gpu": src,
-                "gpu_index": _gpu_index(src),
-                "expected_nic": nic,
-                "expected_link": "PIX" if nic else "MISSING",
-                "pix_nics": pix_nics,
-                "numa": matrix.numa_affinity.get(src),
-                "nic_legend": matrix.nic_legend.get(nic, "") if nic else "",
-            }
-        )
+    """Every GPU needs a near NIC. NIC numbers follow the order the system found the cards in."""
+    near = {gpu: _nics_at(matrix, gpu, NEAR_LINKS) for gpu in matrix.gpus}
+    no_near = [gpu for gpu in matrix.gpus if not near[gpu]]
+    paired = {nic for nics in near.values() for nic in nics}
+    unpaired = [nic for nic in matrix.nics if nic not in paired]
 
-    no_pix = [rail["gpu"] for rail in rail_map if not rail["pix_nics"]]
-    paired = {nic for rail in rail_map for nic in rail["pix_nics"]}
-    findings = [
-        Finding(
-            code="RAIL_NOT_PIX",
-            severity="FAIL",
-            message=f"{nic} is not PIX to any GPU, expected PIX to one of {', '.join(no_pix)}",
-        )
-        for nic in matrix.nics
-        if nic not in paired
-    ]
-    findings.append(_missing_nic_finding(matrix, no_pix, pci))
+    if len(matrix.nics) < len(matrix.gpus):
+        findings = [
+            Finding(
+                code="RAIL_NOT_PIX",
+                severity="FAIL",
+                message=(
+                    f"{nic} is not PIX or PXB to any GPU, expected one of {', '.join(no_near)}"
+                    if no_near
+                    else f"{nic} is not PIX or PXB to any GPU"
+                ),
+            )
+            for nic in unpaired
+        ]
+        findings.append(_missing_nic_finding(matrix, no_near, pci))
+        return findings, [_rail(matrix, gpu, next(iter(near[gpu]), None)) for gpu in matrix.gpus]
+
+    findings = []
+    rail_map = []
+    for gpu in matrix.gpus:
+        if near[gpu]:
+            rail_map.append(_rail(matrix, gpu, near[gpu][0]))
+            continue
+        # One NIC without a GPU and one GPU without a NIC belong together. With more than one spare
+        # NIC, such as storage cards, the reading cannot say which one the GPU should have.
+        nic = unpaired[0] if len(unpaired) == len(no_near) == 1 else None
+        far = _nics_at(matrix, gpu, FAR_LINKS)
+        rail = _rail(matrix, gpu, nic or next(iter(far), None))
+        rail_map.append(rail)
+        findings.extend(_far_rail_findings(rail, nic))
     return findings, rail_map
+
+
+def _far_rail_findings(rail: dict, nic: str | None) -> list[Finding]:
+    gpu, link = rail["gpu"], rail["expected_link"]
+    legend = f" ({rail['nic_legend']})" if nic and rail["nic_legend"] else ""
+    pair = f"{gpu}<->{nic} is {link}" if nic else f"{gpu}'s closest NIC is {link}"
+    messages = [("RAIL_NOT_PIX", f"{pair}, expected PIX or PXB for GPUDirect RDMA{legend}")]
+    if link.upper() in FAR_LINKS:
+        crossing = " and crosses the SMP interconnect" if link.upper() == "SYS" else ""
+        messages.append(
+            (
+                "RAIL_FAR_PATH",
+                f"{gpu} primary NIC path is {link}: traffic leaves the local PCIe switch{crossing}",
+            )
+        )
+    messages.append(
+        ("RAIL_NO_PIX", f"{gpu} has no PIX or PXB NIC; GPUDirect RDMA cannot stay on-rail")
+    )
+    return [Finding(code, "FAIL", text, rail["gpu_index"]) for code, text in messages]
 
 
 def classify_topology(matrix: TopoMatrix, pci: NicCheck | None = None) -> TopologyTriage:
     findings: list[Finding] = []
-    rail_map: list[dict] = []
     nvlink_ok = True
-    rail_aligned = True
-
     gpus = matrix.gpus
-    nics = matrix.nics
-    nic_missing = len(nics) < len(gpus)
 
-    for i, src in enumerate(gpus):
+    for src in gpus:
         row = matrix.links.get(src, {})
         for dst in gpus:
             if src == dst:
@@ -161,86 +203,9 @@ def classify_topology(matrix: TopoMatrix, pci: NicCheck | None = None) -> Topolo
                     )
                 )
 
-        if nic_missing:
-            continue
-
-        expected_nic = nics[i]
-        pix_nics = [nic for nic in nics if row.get(nic, "").upper() == "PIX"]
-        primary_link = row.get(expected_nic, "MISSING")
-        numa = matrix.numa_affinity.get(src)
-        legend = matrix.nic_legend.get(expected_nic, "")
-
-        rail_map.append(
-            {
-                "gpu": src,
-                "gpu_index": _gpu_index(src),
-                "expected_nic": expected_nic,
-                "expected_link": primary_link,
-                "pix_nics": pix_nics,
-                "numa": numa,
-                "nic_legend": legend,
-            }
-        )
-
-        if primary_link.upper() != "PIX":
-            rail_aligned = False
-            findings.append(
-                Finding(
-                    code="RAIL_NOT_PIX",
-                    severity="FAIL",
-                    message=(
-                        f"{src}<->{expected_nic} is {primary_link}, expected PIX "
-                        f"rail-aligned path for GPUDirect RDMA"
-                        + (f" ({legend})" if legend else "")
-                    ),
-                    gpu_index=_gpu_index(src),
-                )
-            )
-            if primary_link.upper() in FAR_LINKS:
-                findings.append(
-                    Finding(
-                        code="RAIL_FAR_PATH",
-                        severity="FAIL",
-                        message=(
-                            f"{src} primary NIC path is {primary_link}: traffic leaves the "
-                            "local PCIe switch"
-                            + (
-                                " and crosses the SMP interconnect"
-                                if primary_link.upper() == "SYS"
-                                else ""
-                            )
-                        ),
-                        gpu_index=_gpu_index(src),
-                    )
-                )
-
-        if pix_nics and expected_nic not in pix_nics:
-            rail_aligned = False
-            findings.append(
-                Finding(
-                    code="RAIL_WRONG_NIC",
-                    severity="FAIL",
-                    message=(
-                        f"{src} PIX peer is {', '.join(pix_nics)}, expected {expected_nic}"
-                    ),
-                    gpu_index=_gpu_index(src),
-                )
-            )
-        elif not pix_nics:
-            rail_aligned = False
-            findings.append(
-                Finding(
-                    code="RAIL_NO_PIX",
-                    severity="FAIL",
-                    message=f"{src} has no PIX NIC; GPUDirect RDMA cannot stay on-rail",
-                    gpu_index=_gpu_index(src),
-                )
-            )
-
-    if nic_missing:
-        rail_aligned = False
-        rail_findings, rail_map = _match_rails_by_pix(matrix, pci)
-        findings.extend(rail_findings)
+    rail_findings, rail_map = _check_rails(matrix, pci)
+    findings.extend(rail_findings)
+    rail_aligned = not rail_findings
 
     if not gpus:
         nvlink_ok = False
@@ -259,7 +224,7 @@ def classify_topology(matrix: TopoMatrix, pci: NicCheck | None = None) -> Topolo
                 severity="PASS",
                 message=(
                     f"NVLink mesh intact across {len(gpus)} GPUs; "
-                    f"1:1 PIX rail alignment for {len(nics)} NICs"
+                    "every GPU has a PIX or PXB NIC"
                 ),
             )
         )
