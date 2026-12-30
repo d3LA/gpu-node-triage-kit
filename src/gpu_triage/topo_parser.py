@@ -11,6 +11,11 @@ NIC_LEGEND_RE = re.compile(
     r"(NIC\d+)\s*:\s*([^\n]+?)(?=\s{2,}NIC\d+:|$)",
     re.IGNORECASE,
 )
+# A column of the matrix, such as GPU0, NIC0 or mlx5_0.
+DEVICE_RE = re.compile(r"(?:GPU|NIC)\d+|MLX.*", re.IGNORECASE)
+
+# nvidia-smi underlines the header with control codes, and they stay in a saved file.
+CONTROL_CODE_RE = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def _split_row(line: str) -> list[str]:
@@ -22,7 +27,7 @@ def parse_topo(text: str) -> TopoMatrix:
     if not text or not text.strip():
         raise ParseError("empty nvidia-smi topology dump")
 
-    lines = text.splitlines()
+    lines = CONTROL_CODE_RE.sub("", text).splitlines()
     header_idx = None
     headers: list[str] = []
     for i, line in enumerate(lines):
@@ -39,13 +44,16 @@ def parse_topo(text: str) -> TopoMatrix:
     devices: list[str] = []
     cpu_affinity: dict[str, str] = {}
     numa_affinity: dict[str, str] = {}
+    # Header is typically: GPU0 GPU1 ... NIC0 ... CPU Affinity NUMA Affinity GPU NUMA ID
+    # After split, "CPU" "Affinity" "NUMA" "Affinity" are separate tokens. Older drivers
+    # end with NUMA Affinity. The devices come first.
     for token in headers:
-        upper = token.upper()
-        if upper.startswith("GPU") or upper.startswith("NIC") or upper.startswith("MLX"):
-            devices.append(token)
+        if token.upper() in ("CPU", "NUMA"):
+            break
+        if not DEVICE_RE.fullmatch(token):
+            raise ParseError(f"topology header has a column it cannot read: {token}")
+        devices.append(token)
 
-    # Header is typically: GPU0 GPU1 ... NIC0 ... CPU Affinity NUMA Affinity
-    # After split, "CPU" "Affinity" "NUMA" "Affinity" are separate tokens.
     has_cpu = any(t.upper() == "CPU" for t in headers)
     has_numa = any(t.upper() == "NUMA" for t in headers)
 
@@ -73,7 +81,7 @@ def parse_topo(text: str) -> TopoMatrix:
         if row_name.upper().startswith("GPU") and tail:
             if has_cpu and has_numa and len(tail) >= 2:
                 cpu_affinity[row_name] = tail[0]
-                numa_affinity[row_name] = tail[-1]
+                numa_affinity[row_name] = tail[1]
             elif has_numa:
                 numa_affinity[row_name] = tail[-1]
             elif has_cpu:
