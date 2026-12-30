@@ -14,6 +14,7 @@ def render_nvlink_json(report: NvlinkReport) -> str:
         "readings": report.readings,
         "seconds": report.seconds,
         "errors_read": report.errors_read,
+        "expected_gpus": report.expected_gpus,
         "gpus": [
             {
                 "index": gpu.index,
@@ -56,17 +57,22 @@ def render_nvlink_human(report: NvlinkReport) -> str:
     ]
     for finding in report.findings:
         flag = "" if finding.severity == "PASS" else "  <<<"
-        lines.append(f"  GPU {finding.gpu_index}  [{finding.code}] {finding.message}{flag}")
+        where = "NODE " if finding.gpu_index is None else f"GPU {finding.gpu_index}"
+        lines.append(f"  {where}  [{finding.code}] {finding.message}{flag}")
     if not report.findings:
         lines.append("  Every link is active at full speed")
-    if not report.errors_read:
-        lines.append("  Error counters not checked. Add the output of `nvidia-smi nvlink -e`")
+    if report.expected_gpus is None:
+        lines.append("  GPU count not checked. Pass `--gpus` with the number this compute node has")
     if report.steps:
         lines += ["", "STEPS"]
         lines += [f"  {number}. {step}" for number, step in enumerate(report.steps, 1)]
     lines.append("")
     if report.drain_command:
         lines += ["ACTION  drain this compute node. Running jobs finish first", report.drain_command]
+    elif report.verdict == NodeVerdict.UNKNOWN:
+        lines.append(
+            "ACTION  take another reading. This one does not show if this compute node is healthy"
+        )
     elif report.verdict == NodeVerdict.WARN:
         lines.append("ACTION  watch this compute node and follow the steps before deciding to drain")
     else:

@@ -174,6 +174,7 @@ class NvlinkReport:
     seconds: float | None
     errors_read: bool
     drain_command: str | None
+    expected_gpus: int | None = None
 
 
 class ThrottleClass(str, Enum):

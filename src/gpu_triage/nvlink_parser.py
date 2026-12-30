@@ -23,6 +23,8 @@ ERROR_RE = re.compile(r"^Link (\d+): (Replay|Recovery|CRC) Errors: (\d+)$", re.I
 STATE_RE = re.compile(r"^Link (\d+):\s*(.*)$")
 SPEED_RE = re.compile(r"^(\d+(?:\.\d+)?) GB/s$")
 ALL_INACTIVE = "all links are inactive"
+# documented: the three counters of NVLink 4, in the manual above.
+COUNTERS = ("replay", "recovery", "crc")
 
 
 def _speed(state: str, gpu: NvlinkGpu, link: int) -> float | None:
@@ -71,6 +73,7 @@ def parse_nvlink(text: str) -> list[NvlinkGpu]:
                 raise ParseError("the text holds two readings, so save them in separate files")
             gpu.links[link] = _speed(match[2], gpu, link)
 
-    if not gpus or not all(gpu.links for gpu in gpus.values()):
+    # One GPU without link states is a gap, and `nvlink.py` reports it.
+    if not any(gpu.links for gpu in gpus.values()):
         raise ParseError("no link states found, expected `nvidia-smi nvlink -s` output")
     return [gpus[index] for index in sorted(gpus)]

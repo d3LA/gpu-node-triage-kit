@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from gpu_triage.completeness import node_verdict
 from gpu_triage.errors import ParseError
 from gpu_triage.models import Finding, NodeVerdict, NvlinkGpu, NvlinkReport
-from gpu_triage.nvlink_parser import LINKS_PER_GPU
+from gpu_triage.nvlink_parser import COUNTERS, LINKS_PER_GPU
 from gpu_triage.topology import NVLINK_REPAIR_STEPS
 
 # documented: https://docs.nvidia.com/health-validation/reference/checks/nvlink
@@ -33,9 +34,11 @@ CRC_LOW_STEPS = [
     "Run a longer test under load and compare the counters again. Replace the part if they keep "
     "climbing.",
 ]
-GPU_GONE_STEPS = [
-    "Check that the second reading covers every GPU, then run `nvidia-smi -L` and `lspci -D`.",
-]
+# A gap needs a complete reading, so these follow the next reading.
+WHOLE_FILE_STEP = "Check that the whole output of both commands was copied, for every GPU."
+GPU_GONE_STEP = (
+    "If the GPUs still do not match, compare `nvidia-smi -L` with `lspci -D` on the compute node."
+)
 
 
 def _names(links: list[int]) -> str:
@@ -48,6 +51,69 @@ def _plural(count: int, what: str) -> str:
 
 def _key(gpu: NvlinkGpu) -> str:
     return gpu.uuid or f"GPU {gpu.index}"
+
+
+def _missing_gpus(
+    gpus: list[NvlinkGpu],
+    before: dict[str, NvlinkGpu],
+    expected: int | None,
+    next_reading: list[str],
+) -> list[Finding]:
+    steps = [*next_reading, WHOLE_FILE_STEP, GPU_GONE_STEP]
+    found: list[Finding] = []
+
+    now = {_key(gpu) for gpu in gpus}
+    gone = {gpu.index: gpu for key, gpu in before.items() if key not in now}
+    for index, gpu in gone.items():
+        message = "in the first reading and missing from the second"
+        found.append(Finding("GPU_NOT_LISTED", "UNKNOWN", message, index, gpu.uuid, steps))
+
+    # documented: the driver numbers N GPUs from 0 to N-1, so a hole is a GPU without its text.
+    # https://docs.nvidia.com/deploy/archive/R550/nvml-api/group__nvmlDeviceQueries.html
+    listed = {gpu.index for gpu in gpus}
+    for index in sorted(set(range(max(listed))) - listed - set(gone)):
+        message = f"not in the text, but GPU {max(listed)} is"
+        found.append(Finding("GPU_NOT_LISTED", "UNKNOWN", message, index, steps=steps))
+
+    if expected not in {None, len(gpus)}:
+        count = f"{len(gpus)} GPU{'' if len(gpus) == 1 else 's'}"
+        message = f"the text lists {count} and `--gpus` says {expected}"
+        found.append(Finding("GPU_NOT_LISTED", "UNKNOWN", message, steps=steps))
+    return found
+
+
+def _links_without_counters(gpu: NvlinkGpu) -> list[int]:
+    """Return the active links that miss a counter.
+
+    inferred: the manual does not say what `nvlink -e` prints for an inactive link, so those
+    are left out. The link itself is already a finding.
+    """
+    return [
+        link
+        for link, speed in gpu.links.items()
+        if speed is not None and not gpu.errors.get(link, {}).keys() >= set(COUNTERS)
+    ]
+
+
+def _missing_counters(gpus: list[NvlinkGpu], next_reading: list[str]) -> list[Finding]:
+    steps = [*next_reading, WHOLE_FILE_STEP]
+    gaps = [(gpu, links) for gpu in gpus if (links := _links_without_counters(gpu))]
+    if gaps and not any(gpu.errors for gpu in gpus):
+        message = "no error counters in the text, so errors were not checked"
+        return [Finding("NVLINK_ERRORS_NOT_LISTED", "UNKNOWN", message, steps=steps)]
+    return [
+        Finding(
+            "NVLINK_ERRORS_NOT_LISTED",
+            "UNKNOWN",
+            f"{_names(links)} without all three error counters"
+            if gpu.errors
+            else "no error counters in the text",
+            gpu.index,
+            gpu.uuid,
+            steps,
+        )
+        for gpu, links in gaps
+    ]
 
 
 def _judge_links(
@@ -74,10 +140,10 @@ def _judge_links(
     add("NVLINK_SLOW", "WARN", slow, f"below {MIN_SPEED_GBPS} GB/s", next_reading)
     add(
         "NVLINK_NOT_LISTED",
-        "WARN",
+        "UNKNOWN",
         unlisted,
         f"not in the text, expected {LINKS_PER_GPU} links",
-        ["Copy the whole output of `nvidia-smi nvlink -s` again."],
+        [*next_reading, WHOLE_FILE_STEP],
     )
     return found
 
@@ -92,29 +158,33 @@ def _judge_errors(
     def finding(code: str, severity: str, message: str, steps: list[str]) -> Finding:
         return Finding(code, severity, message, gpu.index, gpu.uuid, steps)
 
-    if before is None or not before.errors:
-        message = (
-            f"{total} NVLink errors counted, but the counters run until they are reset, so one "
-            "reading cannot show when they happened"
-        )
-        return [finding("NVLINK_ERRORS_UNDATED", "WARN", message, next_reading)]
-
-    new = {"replay": 0, "recovery": 0, "crc": 0}
+    undated = 0
+    new = dict.fromkeys(COUNTERS, 0)
     links: dict[str, list[int]] = {kind: [] for kind in new}
     for link, counters in gpu.errors.items():
         for kind, count in counters.items():
-            old = before.errors.get(link, {}).get(kind, 0)
+            old = before.errors.get(link, {}).get(kind) if before else None
+            if old is None:
+                # Without a first count these errors may be old, so they are never new ones.
+                undated += count
+                continue
             # A lower count means the counters restarted, so everything counted since is new.
             added = count - old if count >= old else count
             if added:
                 new[kind] += added
                 links[kind].append(link)
 
-    if not any(new.values()):
+    found: list[Finding] = []
+    if undated:
+        message = (
+            f"{undated} NVLink errors counted, but the counters run until they are reset, so one "
+            "reading cannot show when they happened"
+        )
+        found.append(finding("NVLINK_ERRORS_UNDATED", "WARN", message, next_reading))
+    elif not any(new.values()):
         message = f"{total} NVLink errors from before the first reading, none new"
         return [finding("NVLINK_OLD_ERRORS", "PASS", message, [])]
 
-    found: list[Finding] = []
     serious = [kind for kind in ("replay", "recovery") if new[kind]]
     if serious:
         counts = " and ".join(_plural(new[kind], f"new {kind}") for kind in serious)
@@ -144,28 +214,25 @@ def build_nvlink_report(
     first: list[NvlinkGpu],
     second: list[NvlinkGpu] | None = None,
     seconds: float | None = None,
+    expected_gpus: int | None = None,
 ) -> NvlinkReport:
     gpus = second or first
     before = {_key(gpu): gpu for gpu in first} if second else {}
     next_reading = THIRD_READING_STEPS if second else SECOND_READING_STEPS
-    findings: list[Finding] = []
-    if second:
-        now = {_key(gpu) for gpu in second}
-        if not now & set(before):
-            raise ParseError("the two readings come from different GPUs")
-        for key, gpu in before.items():
-            if key not in now:
-                message = "in the first reading and missing from the second"
-                findings.append(
-                    Finding("GPU_NOT_LISTED", "WARN", message, gpu.index, gpu.uuid, GPU_GONE_STEPS)
-                )
+    if expected_gpus is not None:
+        take, compare = next_reading
+        next_reading = [take, f"{compare[:-1]} --gpus {expected_gpus}`"]
+    if second and not {_key(gpu) for gpu in second} & set(before):
+        raise ParseError("the two readings come from different GPUs")
+    findings = _missing_gpus(gpus, before, expected_gpus, next_reading)
+    without_counters = _missing_counters(gpus, next_reading)
+    findings += without_counters
     for gpu in gpus:
         old = before.get(_key(gpu))
         findings += _judge_links(gpu, old, next_reading)
         findings += _judge_errors(gpu, old, seconds, next_reading)
 
-    severities = {finding.severity for finding in findings}
-    verdict = next((v for v in (NodeVerdict.FAIL, NodeVerdict.WARN) if v.value in severities), None)
+    verdict = node_verdict(str(finding.severity) for finding in findings)
     failed = [finding for finding in findings if finding.severity == "FAIL"]
     drain_command = None
     if failed:
@@ -174,15 +241,23 @@ def build_nvlink_report(
         drain_command = f'scontrol update NodeName={node} State=drain Reason="{reason}"'
 
     # The worst findings decide what to do next. Lesser ones keep their own steps in the JSON.
-    worst = [finding for finding in findings if verdict and finding.severity == verdict.value]
+    # A gap can hide how bad a warning is, so UNKNOWN shows the steps of both.
+    deciding = {
+        NodeVerdict.FAIL: ["FAIL"],
+        NodeVerdict.UNKNOWN: ["UNKNOWN", "WARN"],
+        NodeVerdict.WARN: ["WARN"],
+        NodeVerdict.PASS: [],
+    }[verdict]
+    worst = [f for severity in deciding for f in findings if f.severity == severity]
     return NvlinkReport(
         node=node,
-        verdict=verdict or NodeVerdict.PASS,
+        verdict=verdict,
         gpus=gpus,
         findings=findings,
         steps=list(dict.fromkeys(step for finding in worst for step in finding.steps)),
         readings=2 if second else 1,
         seconds=seconds,
-        errors_read=all(gpu.errors for gpu in gpus),
+        errors_read=all(gpu.errors for gpu in gpus) and not without_counters,
         drain_command=drain_command,
+        expected_gpus=expected_gpus,
     )
