@@ -66,8 +66,10 @@ def test_reads_the_values_of_a_real_gpu(name: str) -> None:
 
 @pytest.mark.parametrize("name", EXPECTED)
 def test_a_real_gpu_with_margin_left_is_healthy(name: str) -> None:
+    # ECC is off in the driver 620 capture, so its memory errors cannot be read.
+    expected = GpuStatus.UNKNOWN if name == "h100_driver_620.txt" else GpuStatus.HEALTHY
     for gpu in classify_gpus(parse_query(_read(name))):
-        assert gpu.status == GpuStatus.HEALTHY
+        assert gpu.status == expected
 
 
 @pytest.mark.parametrize("name", LAYOUTS)
@@ -156,7 +158,10 @@ def test_a_stray_line_does_not_hide_a_fault(name: str, stray: str) -> None:
     for place in range(first, last + 1):
         damaged = "\n".join([*lines[:place], stray, *lines[place:]])
         gpu = classify_gpus(parse_query(damaged))[0]
-        assert gpu.status == FAULTS[name], f"{stray!r} before line {place + 1}"
+        allowed = {FAULTS[name]}
+        if FAULTS[name] == GpuStatus.WARN and stray == "    Volatile":
+            allowed.add(GpuStatus.UNKNOWN)  # It mixes the two counts, and a gap outranks WARN.
+        assert gpu.status in allowed, f"{stray!r} before line {place + 1}"
 
 
 @pytest.mark.parametrize("counts", [(0, 3), (3, 0)])
@@ -197,8 +202,9 @@ def test_the_reason_only_names_limits_that_were_read() -> None:
     text, changed = re.subn(r"(GPU Slowdown T\.Limit Temp +: )-2 C", r"\g<1>N/A", text)
     assert changed == 1
     gpu = classify_gpus(parse_query(text))[0]
-    assert gpu.status == GpuStatus.WARN
-    assert not any("slowdown" in reason for reason in gpu.reasons)
+    assert gpu.status == GpuStatus.UNKNOWN
+    assert "GPU T.Limit margin -5 C <= max operating margin 0 C" in gpu.reasons
+    assert not any("slowdown margin" in reason for reason in gpu.reasons)
 
 
 def test_json_shows_the_margin(tmp_path: Path, healthy_dir: Path, capsys) -> None:

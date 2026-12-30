@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import io
 import sys
 from pathlib import Path
 
 from gpu_triage import __version__
 from gpu_triage.engine import build_report
 from gpu_triage.errors import ParseError
+from gpu_triage.models import EXIT_CODES
 from gpu_triage.nvlink import build_nvlink_report
 from gpu_triage.nvlink_parser import parse_nvlink
 from gpu_triage.nvlink_report import render_nvlink_human, render_nvlink_json
@@ -29,6 +31,8 @@ def _read(path: str) -> str:
         return file_path.read_text(encoding="utf-8")
     except OSError as exc:
         raise ParseError(f"cannot read {path}: {exc}") from exc
+    except UnicodeDecodeError as exc:
+        raise ParseError(f"cannot read {path}: it is not UTF-8 text") from exc
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -155,6 +159,10 @@ def _run_nvlink(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        # The report quotes damaged text. A terminal that cannot show a character would crash
+        # Python with exit code 1, which means a drain.
+        sys.stdout.reconfigure(errors="backslashreplace")
     parser = build_parser()
     args = parser.parse_args(argv)
 
@@ -197,6 +205,4 @@ def main(argv: list[str] | None = None) -> int:
 
     output = render_json(report) if as_json else render_human(report)
     sys.stdout.write(output)
-    if report.verdict.value == "FAIL":
-        return 1
-    return 0
+    return EXIT_CODES[report.verdict]

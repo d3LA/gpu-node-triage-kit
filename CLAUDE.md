@@ -8,7 +8,8 @@ Open-source triage toolkit for GPU nodes. Turns raw command output into a keep, 
 
 ## Rules
 - Python 3.10+. No runtime dependencies.
-- Exit codes: 0 pass, 1 fault, 2 parse or usage error.
+- Exit codes: 0 pass, 1 fault, 2 parse or usage error, 3 unknown.
+- Missing or unreadable is never HEALTHY. It is UNKNOWN, and a confirmed fault still wins.
 - Every number and causal claim carries a source or an evidence label: documented, derived, synthetic or inferred.
 - Synthetic data must obey documented hardware behavior.
 - An active slowdown flag is never reported as HEALTHY.

@@ -16,7 +16,8 @@ src/gpu_triage/
   nvlink_parser.py         nvidia-smi nvlink -s and -e parser
   nvlink.py                link state and new errors between two readings
   nvlink_report.py         NVLink text and --json
-  thermal_ecc.py           HEALTHY | WARN | DRAIN_THERMAL | DRAIN_RMA
+  completeness.py          what a verdict needs, and UNKNOWN when it is not there
+  thermal_ecc.py           HEALTHY | WARN | UNKNOWN | DRAIN_THERMAL | DRAIN_RMA
   topology.py              NV# mesh + 1:1 PIX GPU-to-NIC rail checks
   engine.py                node verdict + Slurm drain command
   report.py                bridge-call text and --json
@@ -53,11 +54,13 @@ pip install -e ".[dev]"
 
 gpu-triage triage \
   --node gpu-h100-r04u12 \
-  --query fixtures/day1_h100_r04u12/nvidia_smi_q_thermal_ecc.txt \
+  --query fixtures/day1_h100_r04u12/nvidia_smi_q_thermal_ecc_full.txt \
   --topo  fixtures/day1_h100_r04u12/nvidia_smi_topo.txt
 ```
 
-`--json` prints the same report for automation. Exit code `0` is PASS, `1` is FAIL (drain), `2` is a parse or usage error. WARN stays in service and exits `0`.
+`--json` prints the same report for automation. Exit code `0` is PASS, `1` is FAIL (drain), `2` is a parse or usage error and `3` is UNKNOWN. WARN stays in service and exits `0`.
+
+UNKNOWN means that a value the verdict needs is missing or unreadable, or that the GPU counts do not match. It asks for another reading. A confirmed fault still gives FAIL.
 
 Healthy baseline:
 
@@ -105,7 +108,7 @@ Day 1 node `gpu-h100-r04u12` with GPU 3 in thermal slowdown and GPU 5 in remappi
 
 ```
 NODE gpu-h100-r04u12    TRIAGE FAIL
-GPUs  HEALTHY=6  WARN=0  DRAIN_THERMAL=1  DRAIN_RMA=1
+GPUs  HEALTHY=6  WARN=0  UNKNOWN=0  DRAIN_THERMAL=1  DRAIN_RMA=1
 
 GPU HEALTH
   GPU 3  00000000:61:00.0  DRAIN_THERMAL  <<<

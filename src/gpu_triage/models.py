@@ -10,6 +10,7 @@ from typing import Any
 class GpuStatus(str, Enum):
     HEALTHY = "HEALTHY"
     WARN = "WARN"
+    UNKNOWN = "UNKNOWN"
     DRAIN_THERMAL = "DRAIN_THERMAL"
     DRAIN_RMA = "DRAIN_RMA"
 
@@ -17,14 +18,25 @@ class GpuStatus(str, Enum):
 class NodeVerdict(str, Enum):
     PASS = "PASS"
     WARN = "WARN"
+    UNKNOWN = "UNKNOWN"
     FAIL = "FAIL"
+
+
+# UNKNOWN is not a fault and not a parse error (2), so scripts can tell all four apart.
+EXIT_CODES = {
+    NodeVerdict.PASS: 0,
+    NodeVerdict.WARN: 0,
+    NodeVerdict.FAIL: 1,
+    NodeVerdict.UNKNOWN: 3,
+}
 
 
 STATUS_RANK = {
     GpuStatus.HEALTHY: 0,
     GpuStatus.WARN: 1,
-    GpuStatus.DRAIN_THERMAL: 2,
-    GpuStatus.DRAIN_RMA: 3,
+    GpuStatus.UNKNOWN: 2,
+    GpuStatus.DRAIN_THERMAL: 3,
+    GpuStatus.DRAIN_RMA: 4,
 }
 
 
@@ -58,6 +70,8 @@ class GpuQueryRecord:
     aggregate_dram_uncorrectable: int | None = None
     remapped_rows_uncorrectable: int | None = None
     remapping_failure: bool | None = None
+    # The text of every value that was there and could not be read, by field name.
+    unreadable: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -131,6 +145,7 @@ class TriageReport:
     topology: TopologyTriage
     drain_command: str | None
     summary_counts: dict[str, int]
+    findings: list[Finding] = field(default_factory=list)
 
 
 @dataclass

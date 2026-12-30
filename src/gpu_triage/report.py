@@ -5,7 +5,20 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from gpu_triage.models import GpuStatus, TriageReport
+from gpu_triage.models import Finding, GpuStatus, NodeVerdict, TriageReport
+
+
+def _finding(finding: Finding) -> dict[str, Any]:
+    return {
+        "code": finding.code,
+        "severity": finding.severity
+        if isinstance(finding.severity, str)
+        else finding.severity.value,
+        "message": finding.message,
+        "gpu_index": finding.gpu_index,
+        "bus_id": finding.bus_id,
+        "steps": finding.steps,
+    }
 
 
 def report_to_dict(report: TriageReport) -> dict[str, Any]:
@@ -30,21 +43,10 @@ def report_to_dict(report: TriageReport) -> dict[str, Any]:
             "status": report.topology.status,
             "nvlink_ok": report.topology.nvlink_ok,
             "rail_aligned": report.topology.rail_aligned,
-            "findings": [
-                {
-                    "code": finding.code,
-                    "severity": finding.severity
-                    if isinstance(finding.severity, str)
-                    else finding.severity.value,
-                    "message": finding.message,
-                    "gpu_index": finding.gpu_index,
-                    "bus_id": finding.bus_id,
-                    "steps": finding.steps,
-                }
-                for finding in report.topology.findings
-            ],
+            "findings": [_finding(finding) for finding in report.topology.findings],
             "rail_map": report.topology.rail_map,
         },
+        "findings": [_finding(finding) for finding in report.findings],
         "drain_command": report.drain_command,
     }
 
@@ -61,10 +63,17 @@ def render_human(report: TriageReport) -> str:
         "GPUs  "
         f"HEALTHY={counts.get('HEALTHY', 0)}  "
         f"WARN={counts.get('WARN', 0)}  "
+        f"UNKNOWN={counts.get('UNKNOWN', 0)}  "
         f"DRAIN_THERMAL={counts.get('DRAIN_THERMAL', 0)}  "
         f"DRAIN_RMA={counts.get('DRAIN_RMA', 0)}"
     )
     lines.append("")
+    if report.findings:
+        lines.append("GPU COUNT")
+        for finding in report.findings:
+            lines.append(f"  - [{finding.code}] {finding.message}")
+            lines.extend(f"      {number}. {step}" for number, step in enumerate(finding.steps, 1))
+        lines.append("")
     lines.append("GPU HEALTH")
     for gpu in report.gpus:
         flag = "" if gpu.status == GpuStatus.HEALTHY else "  <<<"
@@ -75,7 +84,8 @@ def render_human(report: TriageReport) -> str:
         pwr = metrics.get("power_draw_w")
         cap = metrics.get("power_limit_w")
         pwr_s = f"{pwr:.2f} W / {cap:.2f} W" if pwr is not None and cap is not None else "n/a"
-        lines.append(f"    temp={temp} C  hbm={mem} C  power={pwr_s}")
+        temp_s, mem_s = (f"{value} C" if value is not None else "n/a" for value in (temp, mem))
+        lines.append(f"    temp={temp_s}  hbm={mem_s}  power={pwr_s}")
         for reason in gpu.reasons:
             lines.append(f"    - {reason}")
         if gpu.status != GpuStatus.HEALTHY:
@@ -104,6 +114,10 @@ def render_human(report: TriageReport) -> str:
     if report.drain_command:
         lines.append("ACTION  drain this node before the next job lands")
         lines.append(report.drain_command)
+    elif report.verdict == NodeVerdict.UNKNOWN:
+        lines.append(
+            "ACTION  take another reading. This one does not show if the node is healthy"
+        )
     elif report.topology.status == "WARN" or any(gpu.recheck for gpu in report.gpus):
         lines.append(
             "ACTION  watch the node and take another reading now, before deciding to drain"
