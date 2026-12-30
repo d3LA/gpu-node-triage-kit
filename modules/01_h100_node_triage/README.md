@@ -25,8 +25,48 @@ The other six GPUs sit near 60 C, ~660–670 W, ECC counters at zero. Topology o
 | `HEALTHY` | Thermals, clocks-event reasons, and HBM ECC inside limits | Keep |
 | `WARN` | Correctable ECC, SW Power Cap, GPU temp at/above max operating but below slowdown, no T.Limit margin left or elevated HBM temp | Watch, do not drain |
 | `WARN` with `recheck` | HW Power Brake Slowdown, or HW Slowdown with no flag that names the cause | Watch and take another reading now. One snapshot is weak evidence, so the next reading backs the drain decision |
+| `UNKNOWN` | A value the verdict needs is missing or unreadable | Take another reading. It outranks `WARN`, and a drain still outranks it |
 | `DRAIN_THERMAL` | SW/HW thermal slowdown, GPU temp at/above slowdown, T.Limit margin at/below the slowdown margin or HBM at/above memory max operating temp | Drain |
 | `DRAIN_RMA` | Uncorrectable DRAM ECC, remapped-row uncorrectable count, or remapping failure | Drain and RMA the GPU |
+
+### When a value is missing
+
+A GPU is `HEALTHY` only when the kit has read every value the verdict needs:
+
+- GPU temperature and HBM temperature
+- its limits, as temperatures (GPU slowdown, GPU maximum operating and HBM maximum operating) or as T.Limit margins
+- the five slowdown and power flags
+- the DRAM error counts, the remapped row count and the remapping failure field
+
+`ERR!`, `N/A`, an empty value and half a value such as `8` for a cut `86 C` all count as unreadable. Two more cases count as a gap:
+
+- A line is there twice with different values. The worse value counts, so a fault is never erased.
+- The `GPU` header line is damaged or missing. The values are still read and a fault in them still counts.
+
+A GPU that prints T.Limit margins does not need `Memory Max Operating Temp`. None of the H100 and H200 files we read print that line (`derived`), so the kit uses its own 95 C limit for the HBM there (`synthetic`). The two A100 files we read print temperatures, and that line is in both.
+
+The report names each gap:
+
+```
+  GPU 0  00000000:1B:00.0  UNKNOWN  <<<
+    temp=60 C  hbm=66 C  power=664.12 W / 700.00 W
+    - Not readable: HW Slowdown (ERR!)
+```
+
+The number of GPUs has to agree in three places: the `Attached GPUs` line, the GPUs in the text and the GPUs in `topo -m`. If one differs, the node is `UNKNOWN`.
+
+| Input | Verdict | Exit code |
+| --- | --- | --- |
+| Complete and healthy | `PASS` | 0 |
+| A gap and no fault | `UNKNOWN` | 3 |
+| A gap and a confirmed fault | `FAIL` | 1 |
+| No GPU in the text, or a file that is not text | parse error | 2 |
+
+With ECC turned off, the DRAM counts read `N/A` and the GPU is `UNKNOWN`. Three of the eight H100 and H200 files in the [source project](../../fixtures/public_captures/README.md) look like that.
+
+If one header line in the middle of the text is lost, the UUID line below it still shows where the next GPU starts (`inferred`). The report then lists that GPU as `unknown` in place of its bus ID. If the text has no UUID lines, the values show up under the GPU above and the later GPU numbers are one too low. The node is `UNKNOWN` or `FAIL` and the report says to check the bus ID first.
+
+The kit cannot notice a GPU that is gone from all three places. A node that lost one GPU could report 7 everywhere (`inferred`).
 
 ### Temperature limits on a real H100
 
@@ -240,7 +280,7 @@ If a link drops again after a passed burn-in, the part is a test escape: it is b
 | Path | Contents |
 | --- | --- |
 | `fixtures/day1_h100_r04u12/nvidia_smi_summary.txt` | `nvidia-smi` table with GPU 3 at 86 C / 492 W and GPU 5 Volatile Uncorr. ECC 3 |
-| `fixtures/day1_h100_r04u12/nvidia_smi_q_thermal_ecc.txt` | Compact `-q -d TEMPERATURE,POWER,ECC` dump matching the Day 1 simulator keys, expanded to 8 GPUs |
+| `fixtures/day1_h100_r04u12/nvidia_smi_q_thermal_ecc.txt` | Compact `-q -d TEMPERATURE,POWER,ECC` dump matching the Day 1 simulator keys, expanded to 8 GPUs. It has no HW Slowdown and HW Power Brake lines, so its six other GPUs are `UNKNOWN` |
 | `fixtures/day1_h100_r04u12/nvidia_smi_q_thermal_ecc_full.txt` | Nested ECC layout closer to stock `nvidia-smi -q` |
 | `fixtures/day1_h100_r04u12/nvidia_smi_topo.txt` | Healthy `NV18` + `PIX` rails |
 | `fixtures/day1_h100_r04u12/nvidia_smi_topo_degraded.txt` | NIC 3 in the wrong slot, so `GPU3<->NIC3` reads `NODE` |
@@ -272,7 +312,7 @@ Day 1 faults (expect FAIL, drain command, exit 1):
 ```bash
 gpu-triage triage \
   --node gpu-h100-r04u12 \
-  --query fixtures/day1_h100_r04u12/nvidia_smi_q_thermal_ecc.txt \
+  --query fixtures/day1_h100_r04u12/nvidia_smi_q_thermal_ecc_full.txt \
   --topo fixtures/day1_h100_r04u12/nvidia_smi_topo.txt
 ```
 
@@ -281,7 +321,7 @@ JSON for a ticket or a Slack bot:
 ```bash
 gpu-triage triage \
   --node gpu-h100-r04u12 \
-  --query fixtures/day1_h100_r04u12/nvidia_smi_q_thermal_ecc.txt \
+  --query fixtures/day1_h100_r04u12/nvidia_smi_q_thermal_ecc_full.txt \
   --topo fixtures/day1_h100_r04u12/nvidia_smi_topo.txt \
   --json
 ```

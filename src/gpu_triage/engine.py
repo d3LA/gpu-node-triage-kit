@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from gpu_triage.completeness import READ_AGAIN, gpu_count_findings, node_verdict
 from gpu_triage.models import GpuStatus, NicCheck, NodeVerdict, TopologyTriage, TriageReport
-from gpu_triage.query_parser import parse_query
-from gpu_triage.thermal_ecc import classify_gpus
+from gpu_triage.query_parser import parse_attached, parse_query
+from gpu_triage.thermal_ecc import WATCH_NEXT_JOB, classify_gpus
 from gpu_triage.topo_parser import parse_topo
 from gpu_triage.topology import classify_topology
 
@@ -29,24 +30,27 @@ def build_report(
 ) -> TriageReport:
     records = parse_query(query_text)
     gpus = classify_gpus(records)
-    topology = classify_topology(parse_topo(topo_text), pci)
+    matrix = parse_topo(topo_text)
+    topology = classify_topology(matrix, pci)
+    findings = gpu_count_findings(records, parse_attached(query_text), len(matrix.gpus))
 
     counts = {status.value: 0 for status in GpuStatus}
     for gpu in gpus:
         counts[gpu.status.value] += 1
 
-    fail = (
-        counts[GpuStatus.DRAIN_THERMAL.value] > 0
-        or counts[GpuStatus.DRAIN_RMA.value] > 0
-        or topology.status == "FAIL"
+    drained = {GpuStatus.DRAIN_THERMAL, GpuStatus.DRAIN_RMA}
+    verdict = node_verdict(
+        [NodeVerdict.FAIL.value if gpu.status in drained else gpu.status.value for gpu in gpus]
+        + [str(finding.severity) for finding in findings]
+        + [topology.status]
     )
-    warn = counts[GpuStatus.WARN.value] > 0 or topology.status == "WARN"
-    if fail:
-        verdict = NodeVerdict.FAIL
-    elif warn:
-        verdict = NodeVerdict.WARN
-    else:
-        verdict = NodeVerdict.PASS
+
+    if verdict == NodeVerdict.UNKNOWN:
+        # The next job waits until another reading shows that the node is healthy.
+        for gpu in gpus:
+            if gpu.status == GpuStatus.WARN:
+                steps = [step for step in gpu.floor_guidance if step != WATCH_NEXT_JOB]
+                gpu.floor_guidance = [READ_AGAIN, *steps]
 
     drain_command = None
     if verdict == NodeVerdict.FAIL:
@@ -62,4 +66,5 @@ def build_report(
         topology=topology,
         drain_command=drain_command,
         summary_counts=counts,
+        findings=findings,
     )

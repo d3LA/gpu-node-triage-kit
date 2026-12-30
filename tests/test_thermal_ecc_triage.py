@@ -34,8 +34,8 @@ def test_gpu5_uncorrectable_ecc_remap_failure_is_drain_rma(day1_query: str) -> N
     assert any("automatic RMA" in item for item in gpu5.escalation_guidance)
 
 
-def test_day1_node_fails_with_thermal_and_rma(day1_query: str, day1_topo: str) -> None:
-    report = build_report("gpu-h100-r04u12", day1_query, day1_topo)
+def test_day1_node_fails_with_thermal_and_rma(day1_query_full: str, day1_topo: str) -> None:
+    report = build_report("gpu-h100-r04u12", day1_query_full, day1_topo)
     assert report.verdict == NodeVerdict.FAIL
     assert report.gpus[3].status == GpuStatus.DRAIN_THERMAL
     assert report.gpus[5].status == GpuStatus.DRAIN_RMA
@@ -44,6 +44,16 @@ def test_day1_node_fails_with_thermal_and_rma(day1_query: str, day1_topo: str) -
     assert "State=drain" in report.drain_command
     assert "NodeName=gpu-h100-r04u12" in report.drain_command
     assert report.topology.status == "PASS"
+
+
+def test_short_day1_dump_fails_and_names_the_missing_flags(day1_query: str, day1_topo: str) -> None:
+    report = build_report("gpu-h100-r04u12", day1_query, day1_topo)
+    assert report.verdict == NodeVerdict.FAIL
+    assert report.gpus[3].status == GpuStatus.DRAIN_THERMAL
+    assert report.gpus[5].status == GpuStatus.DRAIN_RMA
+    assert report.summary_counts["UNKNOWN"] == 6
+    missing = "Not in the text: HW Slowdown, HW Power Brake Slowdown, Memory Max Operating Temp"
+    assert all(missing in gpu.reasons for gpu in report.gpus)
 
 
 def test_warn_correctable_ecc_and_near_thermal_limit(warn_dir, healthy_topo: str) -> None:

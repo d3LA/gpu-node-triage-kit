@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from gpu_triage.completeness import READ_AGAIN, gpu_gaps
 from gpu_triage.models import STATUS_RANK, GpuQueryRecord, GpuStatus, GpuTriage
 
 # synthetic: lab limits for the HBM. The GPU's own limit replaces 95 C when it prints one.
@@ -55,10 +56,18 @@ HW_SLOWDOWN_ESCALATION = [
     "Use the next reading to back the decision to keep watching or drain the node.",
 ]
 
+WATCH_NEXT_JOB = "Watch the GPU across the next job; correctable ECC and near-limit thermals often precede a drain event."
 WARN_FLOOR = [
-    "Watch the GPU across the next job; correctable ECC and near-limit thermals often precede a drain event.",
+    WATCH_NEXT_JOB,
     "Confirm the power limit is the site default and that SW Power Cap is expected for this SKU.",
     "On liquid-cooled successors, a WARN thermal band is the time to check QD flow and CDU delta-T, before slowdown.",
+]
+
+UNKNOWN_FLOOR = [READ_AGAIN]
+# inferred: the public captures with `ECC Mode / Current : Disabled` print N/A for these counts.
+ECC_OFF_FLOOR = ["The DRAM counts read N/A. Check `ECC Mode` in the same text, because ECC may be off."]
+UNKNOWN_ESCALATION = [
+    "If the next reading has the same gap, read that value on the node itself before you decide.",
 ]
 
 
@@ -104,7 +113,9 @@ def classify_gpu(record: GpuQueryRecord) -> GpuTriage:
     margin = record.tlimit_c
     slowdown_margin = record.slowdown_tlimit_c
     max_op_margin = record.max_operating_tlimit_c
-    mem_max = record.memory_max_operating_temp_c or DEFAULT_MEMORY_DRAIN_C
+    mem_max = record.memory_max_operating_temp_c
+    if mem_max is None:
+        mem_max = DEFAULT_MEMORY_DRAIN_C
 
     if sw_thermal:
         status = _worse(status, GpuStatus.DRAIN_THERMAL)
@@ -153,6 +164,12 @@ def classify_gpu(record: GpuQueryRecord) -> GpuTriage:
             status = _worse(status, GpuStatus.WARN)
             reasons.append("SW Power Cap Active")
 
+    gaps = gpu_gaps(record)
+    warnings = len(reasons) - hw_reason_count
+    if gaps:
+        status = _worse(status, GpuStatus.UNKNOWN)
+        reasons.extend(gaps)
+
     if (
         record.power_draw_w is not None
         and record.power_limit_w is not None
@@ -176,6 +193,14 @@ def classify_gpu(record: GpuQueryRecord) -> GpuTriage:
     elif status == GpuStatus.DRAIN_THERMAL:
         floor = AIR_COOLED_THERMAL_FLOOR + LIQUID_COOLED_THERMAL_FLOOR
         escalation = list(THERMAL_ESCALATION)
+    elif status == GpuStatus.UNKNOWN:
+        # The advice for a warning says to watch the next job, so it waits for the next reading.
+        floor = list(UNKNOWN_FLOOR)
+        escalation = list(UNKNOWN_ESCALATION)
+        if record.unreadable.get("volatile_dram_uncorrectable") == "N/A":
+            floor.extend(ECC_OFF_FLOOR)
+        if hw_power_brake:
+            floor.extend(HW_POWER_BRAKE_FLOOR)
     elif status == GpuStatus.WARN:
         floor = []
         escalation = []
@@ -184,13 +209,13 @@ def classify_gpu(record: GpuQueryRecord) -> GpuTriage:
             escalation.extend(HW_SLOWDOWN_ESCALATION)
         if hw_power_brake:
             floor.extend(HW_POWER_BRAKE_FLOOR)
-        if len(reasons) > hw_reason_count:
+        if warnings:
             floor.extend(WARN_FLOOR)
             escalation.append(
                 "Escalate to DRAIN_THERMAL if slowdown asserts; escalate to DRAIN_RMA if uncorrectable ECC appears."
             )
     else:
-        floor = ["No floor action. Keep the GPU in the healthy baseline set for this node."]
+        floor = ["No floor action on this GPU."]
         escalation = ["None."]
 
     metrics = {
@@ -225,7 +250,8 @@ def classify_gpu(record: GpuQueryRecord) -> GpuTriage:
         floor_guidance=floor,
         escalation_guidance=escalation,
         metrics=metrics,
-        recheck=status == GpuStatus.WARN and hw_reason_count > 0,
+        recheck=status == GpuStatus.UNKNOWN
+        or (status == GpuStatus.WARN and hw_reason_count > 0),
     )
 
 
