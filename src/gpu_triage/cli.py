@@ -35,6 +35,13 @@ def _read(path: str) -> str:
         raise ParseError(f"cannot read {path}: it is not UTF-8 text") from exc
 
 
+def _gpu_count(text: str) -> int:
+    count = int(text)
+    if count < 1:
+        raise argparse.ArgumentTypeError("must be 1 or more")
+    return count
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="gpu-triage",
@@ -108,6 +115,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--seconds", type=float, help="Seconds between the two readings, to work out the CRC rate"
     )
     nvlink.add_argument(
+        "--gpus",
+        type=_gpu_count,
+        help="Number of GPUs in this compute node. A reading with another number is UNKNOWN",
+    )
+    nvlink.add_argument(
         "--json",
         action="store_true",
         help="Emit machine-readable JSON instead of the NVLink report",
@@ -149,13 +161,13 @@ def _run_nvlink(args: argparse.Namespace) -> int:
             raise ParseError("the first and second reading are the same file")
         first = parse_nvlink(_read(args.first))
         second = parse_nvlink(_read(args.second)) if args.second else None
-        report = build_nvlink_report(args.node, first, second, args.seconds)
+        report = build_nvlink_report(args.node, first, second, args.seconds, args.gpus)
     except ParseError as exc:
         print(f"gpu-triage: {exc}", file=sys.stderr)
         return 2
 
     sys.stdout.write(render_nvlink_json(report) if args.json else render_nvlink_human(report))
-    return 1 if report.verdict.value == "FAIL" else 0
+    return EXIT_CODES[report.verdict]
 
 
 def main(argv: list[str] | None = None) -> int:

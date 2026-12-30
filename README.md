@@ -97,10 +97,11 @@ One NVLink down. Save each reading with `(nvidia-smi nvlink -s; nvidia-smi nvlin
 gpu-triage nvlink --node gpu-h100-r04u12 \
   fixtures/nvlink_h100_r04u12/link_down_first.txt \
   fixtures/nvlink_h100_r04u12/link_down_second.txt \
+  --gpus 8 \
   --seconds 60
 ```
 
-The rules and sources are in [modules/01_h100_node_triage/README.md](modules/01_h100_node_triage/README.md#when-an-nvlink-fails).
+The exit codes are the same as for `triage`. A GPU, link or error counter that is missing from the newest reading gives UNKNOWN. The rules and sources are in [modules/01_h100_node_triage/README.md](modules/01_h100_node_triage/README.md#when-an-nvlink-fails).
 
 ## Sample output
 

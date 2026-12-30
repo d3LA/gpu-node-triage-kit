@@ -212,8 +212,10 @@ One failed NVLink is not documented to turn a GPU pair into `SYS`. On an HGX H10
 (nvidia-smi nvlink -s; nvidia-smi nvlink -e) > first.txt
 sleep 60
 (nvidia-smi nvlink -s; nvidia-smi nvlink -e) > second.txt
-gpu-triage nvlink --node gpu-h100-r04u12 first.txt second.txt --seconds 60
+gpu-triage nvlink --node gpu-h100-r04u12 first.txt second.txt --seconds 60 --gpus 8
 ```
+
+`--gpus` is the number of GPUs in the compute node. The output does not say how many there should be, so without this option the report says that the count was not checked.
 
 | What the readings show | Verdict | Finding |
 | --- | --- | --- |
@@ -227,6 +229,13 @@ gpu-triage nvlink --node gpu-h100-r04u12 first.txt second.txt --seconds 60
 | 100 or more new CRC errors per second on one GPU | `FAIL`, drain | `NVLINK_CRC_HIGH` |
 | Fewer new CRC errors | `WARN`, watch | `NVLINK_CRC_LOW` |
 | Errors from before the first reading and none new | `PASS` | `NVLINK_OLD_ERRORS` |
+| A link that is not in the text | `UNKNOWN` | `NVLINK_NOT_LISTED` |
+| An active link without its three error counters | `UNKNOWN` | `NVLINK_ERRORS_NOT_LISTED` |
+| A GPU missing from the numbering or from the second reading, or a count that differs from `--gpus` | `UNKNOWN` | `GPU_NOT_LISTED` |
+
+`UNKNOWN` exits with 3 and asks for another reading. It outranks a watch, and a confirmed fault still gives `FAIL`. `nvidia-smi nvlink -s` on its own has no error counters, so it is `UNKNOWN` too. A line the kit cannot read at all, such as `N/A` in place of a counter, is refused with exit code 2.
+
+Only the newest reading has to be complete. When the first one misses a counter, the errors on it get no date and never count as new.
 
 The counters run until something resets them. A total on its own cannot say whether the errors came today or last month, so new errors between two readings decide. NVIDIA DCGM compares a time window in the same way.
 
@@ -267,6 +276,8 @@ If a link drops again after a passed burn-in, the part is a test escape: it is b
 | The limit of 100 also fits the CRC column in `nvidia-smi nvlink -e` | `inferred` | DCGM reads two CRC counters and `nvidia-smi` prints one |
 | 18 links on an H100, each at 26.562 GB/s or more | `documented` | [NVIDIA health checks](https://docs.nvidia.com/health-validation/reference/checks/nvlink) |
 | The H200 SXM has the same limits as the H100 | `inferred` | Same NVLink generation. NVIDIA's page does not list the H200 |
+| N GPUs have the numbers 0 to N-1, so a hole in the numbers is a missing GPU | `documented` | [NVML manual](https://docs.nvidia.com/deploy/archive/R550/nvml-api/group__nvmlDeviceQueries.html) |
+| An inactive link needs no error counters | `inferred` | The manual does not say what `-e` prints for one |
 | What the three counters count, and `nvidia-smi nvlink -re` sets them to zero | `documented` | [nvidia-smi manual](https://manpages.ubuntu.com/manpages/resolute/man1/nvidia-smi.1.html) |
 | A total since boot can keep an alert on long after the link recovered | `documented` as one user's report on GB200 | [NVSentinel issue 1990](https://github.com/NVIDIA/NVSentinel/issues/1990) |
 | The layout of the `-e` output on an H100 | `documented` as one user's sample | [ml-engineering guide](https://github.com/stas00/ml-engineering/blob/master/compute/accelerator/nvidia/debug.md) |
