@@ -132,8 +132,9 @@ class GpuTriage:
 
 @dataclass
 class TopologyTriage:
-    nvlink_ok: bool
-    rail_aligned: bool | None  # None: the reading does not show it.
+    # None: the reading does not show it.
+    nvlink_ok: bool | None
+    rail_aligned: bool | None
     status: str
     findings: list[Finding]
     rail_map: list[dict[str, Any]]

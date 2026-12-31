@@ -51,6 +51,10 @@ def report_to_dict(report: TriageReport) -> dict[str, Any]:
     }
 
 
+def _true_or_false(value: bool | None) -> str:
+    return "unknown" if value is None else str(value).lower()
+
+
 def _only_topology_is_unknown(report: TriageReport) -> bool:
     """Then another reading would look the same."""
     return not report.findings and all(gpu.status != GpuStatus.UNKNOWN for gpu in report.gpus)
@@ -101,11 +105,10 @@ def render_human(report: TriageReport) -> str:
             for item in gpu.escalation_guidance:
                 lines.append(f"      * {item}")
     lines.append("")
-    rail_aligned = report.topology.rail_aligned
     lines.append(
         f"TOPOLOGY  {report.topology.status}  "
-        f"nvlink_ok={str(report.topology.nvlink_ok).lower()}  "
-        f"rail_aligned={'unknown' if rail_aligned is None else str(rail_aligned).lower()}"
+        f"nvlink_ok={_true_or_false(report.topology.nvlink_ok)}  "
+        f"rail_aligned={_true_or_false(report.topology.rail_aligned)}"
     )
     for finding in report.topology.findings:
         lines.append(f"  - [{finding.code}] {finding.message}")

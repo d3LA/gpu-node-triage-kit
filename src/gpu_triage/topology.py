@@ -33,6 +33,12 @@ OUT_OF_DATE_STEPS = [
     "Check every rail NIC against the server's slot map.",
     "If every card is there, check the NIC driver and firmware, then save a new healthy copy.",
 ]
+NO_NVLINK_STEPS = [
+    "Compare this matrix with a healthy copy from the same server model.",
+    "If the copy has no NV# either, the server was built that way. Another reading will look the "
+    "same.",
+    "If the copy has NV#, the server lost its NVLinks. Read each link with `nvidia-smi nvlink -s`.",
+]
 NO_NEAR_NIC_STEPS = [
     "Compare this matrix with a healthy copy from the same server model.",
     "If they match, the wiring has not changed. Another reading will look the same.",
@@ -214,11 +220,20 @@ def _far_rail_findings(rail: dict, nic: str | None) -> list[Finding]:
     return [Finding(code, "FAIL", text, rail["gpu_index"]) for code, text in messages]
 
 
-def classify_topology(matrix: TopoMatrix, pci: NicCheck | None = None) -> TopologyTriage:
+def _check_nvlink(matrix: TopoMatrix) -> tuple[list[Finding], bool | None]:
+    """The maintainer's rule: some links missing is a fault. No NVLink at all is UNKNOWN, because
+    the reading cannot tell a server built without NVLink from one that lost all of it."""
+    gpus = matrix.gpus
+    links = [matrix.links.get(src, {}).get(dst, "") for src in gpus for dst in gpus if src != dst]
+    if links and not any(NVLINK_RE.match(link) for link in links):
+        message = (
+            "no GPU shows NVLink (NV#) to another GPU, which is normal in a server built without "
+            "it, such as one with L40S cards"
+        )
+        return [Finding("NVLINK_UNKNOWN", "UNKNOWN", message, steps=NO_NVLINK_STEPS)], None
+
     findings: list[Finding] = []
     nvlink_ok = True
-    gpus = matrix.gpus
-
     for src in gpus:
         row = matrix.links.get(src, {})
         for dst in gpus:
@@ -240,7 +255,12 @@ def classify_topology(matrix: TopoMatrix, pci: NicCheck | None = None) -> Topolo
                         steps=steps,
                     )
                 )
+    return findings, nvlink_ok
 
+
+def classify_topology(matrix: TopoMatrix, pci: NicCheck | None = None) -> TopologyTriage:
+    gpus = matrix.gpus
+    findings, nvlink_ok = _check_nvlink(matrix)
     rail_findings, rail_map = _check_rails(matrix, pci)
     findings.extend(rail_findings)
     unclear = any(finding.severity == "UNKNOWN" for finding in rail_findings)
