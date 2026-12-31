@@ -25,7 +25,7 @@ The other six GPUs sit near 60 C, ~660–670 W, ECC counters at zero. Topology o
 | `HEALTHY` | Thermals, clocks-event reasons, and HBM ECC inside limits | Keep |
 | `WARN` | Correctable ECC, SW Power Cap, GPU temp at/above max operating but below slowdown, no T.Limit margin left or elevated HBM temp | Watch, do not drain |
 | `WARN` with `recheck` | HW Power Brake Slowdown, or HW Slowdown with no flag that names the cause | Watch and take another reading now. One snapshot is weak evidence, so the next reading backs the drain decision |
-| `UNKNOWN` | A value the verdict needs is missing or unreadable, or the topology does not show which NIC belongs to a GPU | Take another reading, or compare the topology with a healthy copy. It outranks `WARN`, and a drain still outranks it |
+| `UNKNOWN` | A value the verdict needs is missing or unreadable, or the topology does not show if the NVLinks or NICs are as they should be | Take another reading, or compare the topology with a healthy copy. It outranks `WARN`, and a drain still outranks it |
 | `DRAIN_THERMAL` | SW/HW thermal slowdown, GPU temp at/above slowdown, T.Limit margin at/below the slowdown margin or HBM at/above memory max operating temp | Drain |
 | `DRAIN_RMA` | Uncorrectable DRAM ECC, remapped-row uncorrectable count, or remapping failure | Drain and RMA the GPU |
 
@@ -111,6 +111,20 @@ When the remapper reports **Remapping Failure Occurred: Yes**, spare rows are ex
 - Remapped Rows Uncorrectable: 2 plus remap failure means containment failed.
 
 Clearing counters, resetting the GPU, or “seeing if the next job survives” puts silent data corruption back into a distributed training run. Drain the node, record the UUID, and RMA the GPU.
+
+## When the matrix shows no NVLink
+
+On an 8-GPU HGX H100 every GPU reads `NV18` to every other GPU. Not every server is built like that, so the kit looks at the whole matrix first:
+
+| What the reading shows | Result |
+| --- | --- |
+| Every GPU pair reads `NV#` | `PASS` for NVLink |
+| Some pairs read `NV#` and others do not | `FAIL` with `NVLINK_NOT_NV` |
+| No pair reads `NV#` | `UNKNOWN` with `NVLINK_UNKNOWN` |
+
+The L40S has no NVLink ([NVIDIA](https://www.nvidia.com/en-us/data-center/l40s/), `documented`), so an L40S server without `NV#` is normal. An H100 server that lost all its NVLinks looks the same in `topo -m`. Only a healthy copy from the same server model tells the two apart.
+
+The rule still gives a wrong `FAIL` for servers where NVLink bridges join only some of the GPUs, such as [this one](https://github.com/NVIDIA/k8s-device-plugin/issues/436) with a bridge between two of its four A100 cards.
 
 ## Why `PIX` versus `SYS` matters for GPUDirect RDMA
 

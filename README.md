@@ -60,7 +60,7 @@ gpu-triage triage \
 
 `--json` prints the same report for automation. Exit code `0` is PASS, `1` is FAIL (drain), `2` is a parse or usage error and `3` is UNKNOWN. WARN stays in service and exits `0`.
 
-UNKNOWN means one of three things: a value the verdict needs is missing or unreadable, the GPU counts do not match or the topology does not show which NIC belongs to a GPU. It asks for another reading or, for the topology, a comparison with a healthy copy. A confirmed fault still gives FAIL.
+UNKNOWN means one of three things: a value the verdict needs is missing or unreadable, the GPU counts do not match or the topology does not show if the NVLinks or NICs are as they should be. It asks for another reading or, for the topology, a comparison with a healthy copy. A confirmed fault still gives FAIL.
 
 Healthy baseline:
 
