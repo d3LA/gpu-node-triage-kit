@@ -182,6 +182,7 @@ class NvlinkReport:
 
 class ThrottleClass(str, Enum):
     HEALTHY = "HEALTHY"
+    UNKNOWN = "UNKNOWN"
     SW_POWER_CAP = "SW_POWER_CAP"
     THERMAL_SLOWDOWN = "THERMAL_SLOWDOWN"
     SLOW_CLOCK_UNKNOWN = "SLOW_CLOCK_UNKNOWN"
@@ -189,14 +190,17 @@ class ThrottleClass(str, Enum):
     HW_POWER_BRAKE = "HW_POWER_BRAKE"
 
 
-# A higher number is worse.
+THROTTLE_EXIT_CODES = {"HEALTHY": 0, "INCIDENT": 1, "UNKNOWN": 3}
+
+# A higher number is worse. Any slowdown outranks UNKNOWN, so a confirmed fault still wins.
 THROTTLE_RANK = {
     ThrottleClass.HEALTHY: 0,
-    ThrottleClass.SW_POWER_CAP: 1,
-    ThrottleClass.THERMAL_SLOWDOWN: 2,
-    ThrottleClass.SLOW_CLOCK_UNKNOWN: 3,
-    ThrottleClass.HW_SLOWDOWN_UNKNOWN: 4,
-    ThrottleClass.HW_POWER_BRAKE: 5,
+    ThrottleClass.UNKNOWN: 1,
+    ThrottleClass.SW_POWER_CAP: 2,
+    ThrottleClass.THERMAL_SLOWDOWN: 3,
+    ThrottleClass.SLOW_CLOCK_UNKNOWN: 4,
+    ThrottleClass.HW_SLOWDOWN_UNKNOWN: 5,
+    ThrottleClass.HW_POWER_BRAKE: 6,
 }
 
 
@@ -210,7 +214,7 @@ class TelemetryRow:
     power_limit_w: float
     clocks_sm_mhz: int
     clocks_throttle_reasons_active: str
-    throttle_mask: int
+    throttle_mask: int | None
     source_line: int
     utilization_gpu_pct: float | None = None
 

@@ -64,9 +64,10 @@ Dell also says performance drops to around one-fifth, a little worse than the cl
 | `SW_POWER_CAP` | Bit `0x04` / `SW_Power_Cap`, or a cool GPU hugging >=95% of a reduced power limit with a reduced SM clock | Software or rack power cap | Fleet Power Manager / Redfish `PowerLimit` logs, Slurm job power profile (`nvidia-smi -pl`), PSU/PDB shelf policy |
 | `HW_SLOWDOWN_UNKNOWN` | Bit `0x08` with no `0x20`, `0x40` or `0x80` | The hardware cut the clocks and no bit names the cause. It can be a short power spike or a harmless clock change | Fewer than 3 readings in a row: watch. 3 or more: drain, then BMC SEL, cold boot, re-seat and swap test, one at a time. The threshold is `inferred` |
 | `SLOW_CLOCK_UNKNOWN` | Mask `0x0`, SM clock below half of the baseline and a GPU that is busy or has no load reading | The GPU is slow and no flag explains it | See the decision below |
-| `HEALTHY` | None of the above | No active throttling | Keep |
+| `UNKNOWN` | None of the above, but a throttle value is missing or the file has fewer than 3 readings | The file does not show enough | Take more readings, see below |
+| `HEALTHY` | None of the above in 3 or more readings | No active throttling | Keep |
 
-`HW_POWER_BRAKE` outranks `HW_SLOWDOWN_UNKNOWN`, which outranks `SLOW_CLOCK_UNKNOWN`, which outranks thermal slowdown, which outranks a software power cap. Contiguous minutes of the same class collapse into one incident window with start/end minutes, peak temp, min SM clock, and estimated step-time straggler slowdown:
+`HW_POWER_BRAKE` outranks `HW_SLOWDOWN_UNKNOWN`, which outranks `SLOW_CLOCK_UNKNOWN`, which outranks thermal slowdown, which outranks a software power cap, which outranks `UNKNOWN`. Contiguous minutes of the same class collapse into one incident window with start/end minutes, peak temp, min SM clock, and estimated step-time straggler slowdown:
 
 ```
 slowdown % = (baseline_clock - min_sm_clock) / baseline_clock * 100
@@ -75,6 +76,23 @@ slowdown % = (baseline_clock - min_sm_clock) / baseline_clock * 100
 On the 60-minute fixture the thermal window drops 1980 -> 1395 MHz, about **29.55%**. A distributed step waits on the slowest rank, so that clock drop is the straggler tax.
 
 The parser also accepts raw `nvidia-smi --query-gpu=timestamp,temperature.gpu,power.draw,power.limit,clocks.sm,clocks_throttle_reasons.active --format=csv` headers, including unit suffixes such as `power.draw [W]`.
+
+### When the file does not show enough
+
+```
+no slowdown in the file
+   |-- a reading has no throttle value ---> UNKNOWN
+   |-- 1 or 2 readings -------------------> UNKNOWN
+   '-- 3 or more, all with a value -------> HEALTHY
+```
+
+A GPU can look fine at 10:00 and slow down at 10:05, so one clean reading is not a healthy baseline. A slowdown always counts, also in a file with one reading. The heat, power and clock checks still run on a reading without a throttle value.
+
+| Claim | Label | Source |
+| --- | --- | --- |
+| The value `0` means no reason is active | documented | [nvml.h](https://github.com/NVIDIA/go-nvml/blob/main/gen/nvml/nvml.h), `nvmlClocksEventReasonNone` |
+| NVIDIA renamed throttle reasons to event reasons and added the old column name back | documented | [nvidia-smi change log](https://docs.nvidia.com/deploy/nvidia-smi/index.html) |
+| At least 3 readings for `HEALTHY` | `inferred` | Lab judgment. NVIDIA does not publish a limit |
 
 ### A slow clock with no flag
 
@@ -105,7 +123,7 @@ gpu-triage throttle fixtures/day2_throttle/gpu_telemetry_60m.csv --json
 gpu-triage throttle fixtures/day2_throttle/hw_power_brake.csv --slowdown-temp 85 --baseline-clock 1980
 ```
 
-Exit `0` is HEALTHY, `1` is INCIDENT, `2` is a parse or usage error.
+Exit `0` is HEALTHY, `1` is INCIDENT, `2` is a parse or usage error and `3` is UNKNOWN.
 
 Capture live telemetry from one GPU. Without `-i`, `nvidia-smi` prints every GPU in turn and "3 readings in a row" would count different GPUs. The kit refuses a file whose `index` column shows more than one GPU. It cannot detect the mix without that column.
 

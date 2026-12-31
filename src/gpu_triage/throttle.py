@@ -30,6 +30,8 @@ APPLICATIONS_CLOCKS_BIT = 0x02
 SLOW_CLOCK_RATIO = 0.5
 BUSY_LOAD_PCT = 50
 SLOW_CLOCK_DRAIN_READINGS = 3
+# inferred: the maintainer's rule. A GPU can look fine in one reading and slow down later.
+HEALTHY_MIN_READINGS = 3
 
 HW_POWER_BRAKE_STEPS = {
     "summary": (
@@ -112,6 +114,33 @@ HEALTHY_STEPS = {
 }
 
 
+def _unknown_steps(samples: list[ClassifiedSample]) -> dict[str, object]:
+    total = len(samples)
+    missing = sum(sample.classification == ThrottleClass.UNKNOWN for sample in samples)
+    reasons: list[str] = []
+    actions: list[str] = []
+    if missing:
+        noun = "reading" if total == 1 else "readings"
+        verb = "has" if missing == 1 else "have"
+        reasons.append(f"{missing} of {total} {noun} {verb} no throttle value.")
+        actions.append(
+            "Capture again with `clocks_throttle_reasons.active`. Newer drivers also call it "
+            "`clocks_event_reasons.active`. `nvidia-smi --help-query-gpu` lists the names."
+        )
+    if total < HEALTHY_MIN_READINGS:
+        noun = "reading" if total == 1 else "readings"
+        reasons.append(
+            f"{total} {noun} in this file. HEALTHY needs at least {HEALTHY_MIN_READINGS}, "
+            "because a GPU can look fine now and slow down minutes later."
+        )
+    actions.append(
+        f"Take at least {HEALTHY_MIN_READINGS} readings, one per minute, while a job keeps the "
+        "GPU busy."
+    )
+    actions.append("Do not keep this CSV as the healthy baseline.")
+    return {"summary": " ".join(reasons), "actions": actions}
+
+
 def hw_slowdown_action(readings: int) -> str:
     """Return "WATCH" or "DRAIN" for a run of HW_SLOWDOWN_UNKNOWN readings in a row."""
     if readings >= HW_SLOWDOWN_DRAIN_READINGS:
@@ -152,7 +181,8 @@ def classify_sample(
     series_peak_power_limit_w: float | None = None,
 ) -> ClassifiedSample:
     reasons: list[str] = []
-    mask = row.throttle_mask
+    # Without a throttle value the clock, heat and power checks below still run.
+    mask = row.throttle_mask or 0
     classification = ThrottleClass.HEALTHY
 
     if mask & HW_POWER_BRAKE_BIT:
@@ -226,7 +256,10 @@ def classify_sample(
             reasons.append(f"{slow} and no flag explains it (throttle reasons {flags})")
             reasons.append(f"GPU is busy, at or above {BUSY_LOAD_PCT}% load")
 
-    if classification == ThrottleClass.HEALTHY:
+    if classification == ThrottleClass.HEALTHY and row.throttle_mask is None:
+        classification = ThrottleClass.UNKNOWN
+        reasons.append("No throttle value in this reading")
+    elif classification == ThrottleClass.HEALTHY:
         reasons.append("No active power or thermal throttling")
 
     return ClassifiedSample(row=row, classification=classification, reasons=reasons)
@@ -299,7 +332,7 @@ def group_incident_windows(
     previous_minute: int | None = None
     previous_class: ThrottleClass | None = None
     for sample in samples:
-        if sample.classification == ThrottleClass.HEALTHY:
+        if sample.classification in {ThrottleClass.HEALTHY, ThrottleClass.UNKNOWN}:
             flush()
             previous_minute = sample.row.minute
             previous_class = sample.classification
@@ -332,8 +365,6 @@ def _triage_steps_for(windows: list[IncidentWindow]) -> dict[str, object]:
         steps[ThrottleClass.THERMAL_SLOWDOWN.value] = THERMAL_SLOWDOWN_STEPS
     if ThrottleClass.SW_POWER_CAP in present:
         steps[ThrottleClass.SW_POWER_CAP.value] = SW_POWER_CAP_STEPS
-    if not steps:
-        steps[ThrottleClass.HEALTHY.value] = HEALTHY_STEPS
     return steps
 
 
@@ -358,7 +389,18 @@ def build_throttle_report(
 
     peak_temp = max(row.temperature_gpu_c for row in rows)
     min_clock = min(row.clocks_sm_mhz for row in rows)
-    verdict = "HEALTHY" if worst == ThrottleClass.HEALTHY else "INCIDENT"
+    if worst == ThrottleClass.HEALTHY and len(rows) < HEALTHY_MIN_READINGS:
+        worst = ThrottleClass.UNKNOWN
+
+    steps = _triage_steps_for(windows)
+    if worst == ThrottleClass.HEALTHY:
+        verdict = "HEALTHY"
+        steps[worst.value] = HEALTHY_STEPS
+    elif worst == ThrottleClass.UNKNOWN:
+        verdict = "UNKNOWN"
+        steps[worst.value] = _unknown_steps(samples)
+    else:
+        verdict = "INCIDENT"
     return ThrottleReport(
         verdict=verdict,
         sample_count=len(rows),
@@ -370,6 +412,6 @@ def build_throttle_report(
         worst_classification=worst,
         samples=samples,
         incident_windows=windows,
-        triage_steps=_triage_steps_for(windows),
+        triage_steps=steps,
         summary_counts=counts,
     )

@@ -22,7 +22,7 @@ src/gpu_triage/
   engine.py                node verdict + Slurm drain command
   report.py                bridge-call text and --json
   throttle_parser.py       1-minute nvidia-smi CSV telemetry parser
-  throttle.py              HEALTHY | SW_POWER_CAP | THERMAL_SLOWDOWN | SLOW_CLOCK_UNKNOWN | HW_SLOWDOWN_UNKNOWN | HW_POWER_BRAKE
+  throttle.py              HEALTHY | UNKNOWN | SW_POWER_CAP | THERMAL_SLOWDOWN | SLOW_CLOCK_UNKNOWN | HW_SLOWDOWN_UNKNOWN | HW_POWER_BRAKE
   throttle_report.py       throttle text and --json
   cli.py                   gpu-triage entry point
   faultlib/                fault schema, hardware rules and output generator
@@ -136,7 +136,7 @@ scontrol update NodeName=gpu-h100-r04u12 State=drain Reason="gpu-triage FAIL: GP
 
 ## Module 02 — `gpu-triage throttle`
 
-Classify 1-minute GPU telemetry as `HEALTHY`, `SW_POWER_CAP`, `THERMAL_SLOWDOWN`, `SLOW_CLOCK_UNKNOWN`, `HW_SLOWDOWN_UNKNOWN` or `HW_POWER_BRAKE`, then group contiguous incident windows. Each file holds one GPU.
+Classify 1-minute GPU telemetry as `HEALTHY`, `UNKNOWN`, `SW_POWER_CAP`, `THERMAL_SLOWDOWN`, `SLOW_CLOCK_UNKNOWN`, `HW_SLOWDOWN_UNKNOWN` or `HW_POWER_BRAKE`, then group contiguous incident windows. Each file holds one GPU.
 
 ```bash
 gpu-triage throttle fixtures/day2_throttle/gpu_telemetry_60m.csv
@@ -145,7 +145,7 @@ gpu-triage throttle fixtures/day2_throttle/hw_power_brake.csv \
   --slowdown-temp 85 --baseline-clock 1980
 ```
 
-`--json` prints the same report for automation. Exit code `0` is HEALTHY, `1` is INCIDENT, `2` is a parse or usage error. Operator notes live in [modules/02_power_thermal_throttling/README.md](modules/02_power_thermal_throttling/README.md).
+`--json` prints the same report for automation. Exit code `0` is HEALTHY, `1` is INCIDENT, `2` is a parse or usage error and `3` is UNKNOWN. Operator notes live in [modules/02_power_thermal_throttling/README.md](modules/02_power_thermal_throttling/README.md).
 
 ### Sample output
 
@@ -195,7 +195,8 @@ ACTION  do not RMA the GPU; run the air-cooled or liquid-cooled checks above
 | `HW_POWER_BRAKE` | Bit `0x80` / `HW_Power_Brake` (mask `0x88` with HW Slowdown) | 62 C, 290 W / 700 W, 495 MHz ([sources](modules/02_power_thermal_throttling/README.md#where-the-power-brake-numbers-come-from)) | PSU redundancy, PDB / GPU board rails, BMC SEL for OCP or rail droop |
 | `HW_SLOWDOWN_UNKNOWN` | Bit `0x08` with no `0x20`, `0x40` or `0x80` | Clocks cut by a factor of 2 or more with no cause named | Watch below 3 readings in a row, drain at 3 or more. BMC SEL, cold boot, re-seat, then swap test |
 | `SLOW_CLOCK_UNKNOWN` | Mask `0x0` and a clock below half speed on a GPU that is not idle | 507 of 1980 MHz at 96% load | Watch below 3 busy readings in a row, drain at 3 or more. Check for a locked clock first |
-| `HEALTHY` | No active throttle bits or heuristic match | ~61 C, ~670 W / 700 W, 1980 MHz | Keep |
+| `UNKNOWN` | No slowdown in the file, but a throttle value is missing or there are fewer than 3 readings | One clean reading, or `[N/A]` in the throttle column | Take more readings under load |
+| `HEALTHY` | No active throttle bits or heuristic match in 3 or more readings | ~61 C, ~670 W / 700 W, 1980 MHz | Keep |
 
 ## Fault library
 

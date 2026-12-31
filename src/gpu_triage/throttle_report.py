@@ -105,6 +105,7 @@ def render_throttle_human(report: ThrottleReport) -> str:
         f"HW_POWER_BRAKE={counts.get('HW_POWER_BRAKE', 0)}  "
         f"HW_SLOWDOWN_UNKNOWN={counts.get('HW_SLOWDOWN_UNKNOWN', 0)}  "
         f"SLOW_CLOCK_UNKNOWN={counts.get('SLOW_CLOCK_UNKNOWN', 0)}"
+        + (f"  UNKNOWN={counts['UNKNOWN']}" if counts.get("UNKNOWN") else "")
     )
     lines.append("")
     lines.append("INCIDENT WINDOWS")
@@ -129,6 +130,7 @@ def render_throttle_human(report: ThrottleReport) -> str:
         ThrottleClass.SLOW_CLOCK_UNKNOWN.value,
         ThrottleClass.THERMAL_SLOWDOWN.value,
         ThrottleClass.SW_POWER_CAP.value,
+        ThrottleClass.UNKNOWN.value,
         ThrottleClass.HEALTHY.value,
     ]
     for key in order:
@@ -157,6 +159,10 @@ def render_throttle_human(report: ThrottleReport) -> str:
     elif report.worst_classification == ThrottleClass.SW_POWER_CAP:
         lines.append(
             "ACTION  check Fleet Power Manager, Redfish PowerLimit, and the job power profile"
+        )
+    elif report.worst_classification == ThrottleClass.UNKNOWN:
+        lines.append(
+            "ACTION  take more readings. This file does not show if the GPU is healthy"
         )
     else:
         lines.append("ACTION  telemetry shows no power or thermal throttle incidents")

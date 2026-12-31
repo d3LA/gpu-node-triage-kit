@@ -82,17 +82,22 @@ def _parse_load(value: str, line_no: int) -> float | None:
     return _parse_float(text, "utilization_gpu_pct", line_no)
 
 
-def parse_throttle_mask(reasons: str) -> int:
-    """Extract the NVML clocks-throttle bitmask from hex and/or reason names."""
+def parse_throttle_mask(reasons: str) -> int | None:
+    """Extract the NVML clocks-throttle bitmask from hex and/or reason names.
+
+    None means the reading has no usable value, which is not the same as "no reason active".
+    """
     text = reasons.strip()
-    if not text or text.lower() in {"n/a", "none", "not active", "0"}:
+    # documented: nvml.h calls the value 0 "None".
+    if text.lower() in {"none", "not active"}:
         return 0
 
     mask = 0
     hex_match = HEX_RE.search(text)
+    number = hex_match is not None or re.fullmatch(r"\d+", text) is not None
     if hex_match:
         mask |= int(hex_match.group(0), 16)
-    elif re.fullmatch(r"\d+", text):
+    elif number:
         mask |= int(text, 10)
 
     lowered = text.lower().replace(" ", "_")
@@ -108,7 +113,7 @@ def parse_throttle_mask(reasons: str) -> int:
         mask |= 0x60
     if "sw_power_cap" in lowered:
         mask |= 0x04
-    return mask
+    return mask if number or mask else None
 
 
 def parse_telemetry_csv(text: str) -> list[TelemetryRow]:
