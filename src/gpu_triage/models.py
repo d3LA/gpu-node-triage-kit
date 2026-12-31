@@ -83,6 +83,8 @@ class TopoMatrix:
     cpu_affinity: dict[str, str] = field(default_factory=dict)
     numa_affinity: dict[str, str] = field(default_factory=dict)
     nic_legend: dict[str, str] = field(default_factory=dict)
+    # Set when the list is cut off: how many NICs the server has, not how many are shown.
+    nics_found: int | None = None
 
 
 @dataclass
@@ -131,7 +133,7 @@ class GpuTriage:
 @dataclass
 class TopologyTriage:
     nvlink_ok: bool
-    rail_aligned: bool
+    rail_aligned: bool | None  # None: the reading does not show it.
     status: str
     findings: list[Finding]
     rail_map: list[dict[str, Any]]

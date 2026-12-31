@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import re
 
+from gpu_triage.completeness import node_verdict
 from gpu_triage.models import Finding, NicCheck, TopoMatrix, TopologyTriage
 
 NVLINK_RE = re.compile(r"^NV\d+$", re.IGNORECASE)
 
 # The maintainer's rule: a GPU passes when at least one NIC is PIX or PXB to it, whatever the NIC's
-# number. Neither path crosses the CPU's host bridge, and NCCL allows GPUDirect RDMA up to PXB by
-# default. Both lists run from near to far.
+# number. A GPU without one is a fault only when another GPU has one, because some servers have no
+# PCIe switch between GPU and NIC. Neither path crosses the CPU's host bridge, and NCCL allows
+# GPUDirect RDMA up to PXB by default. Both lists run from near to far.
 NEAR_LINKS = ("PIX", "PXB")
 FAR_LINKS = ("PHB", "NODE", "SYS")
 
@@ -30,6 +32,11 @@ OUT_OF_DATE_STEPS = [
     "or a new card.",
     "Check every rail NIC against the server's slot map.",
     "If every card is there, check the NIC driver and firmware, then save a new healthy copy.",
+]
+NO_NEAR_NIC_STEPS = [
+    "Compare this matrix with a healthy copy from the same server model.",
+    "If they match, the wiring has not changed. Another reading will look the same.",
+    "If they differ, compare the cards too: --pci now.txt --pci-baseline healthy.txt",
 ]
 PHYSICAL_STEPS = [
     "Save `dmesg` and the BMC SEL before powering off.",
@@ -116,6 +123,28 @@ def _missing_nic_finding(matrix: TopoMatrix, no_near: list[str], pci: NicCheck |
     return Finding("NIC_OFF_PCIE", "FAIL", message, gpu_index, bus_id, steps=PHYSICAL_STEPS)
 
 
+def _unclear_finding(matrix: TopoMatrix) -> Finding | None:
+    """Say why this reading cannot be judged by the PIX or PXB rule, if that is so."""
+    if matrix.nics_found is not None:
+        reason = (
+            f"the list is cut off and shows {len(matrix.nics)} of {matrix.nics_found} NICs, "
+            "so a near NIC can be missing from it"
+        )
+    elif not matrix.nics:
+        reason = (
+            f"0 NICs listed for {len(matrix.gpus)} GPUs, so the reading does not show how the GPUs "
+            "reach the network"
+        )
+    elif not any(_nics_at(matrix, gpu, NEAR_LINKS) for gpu in matrix.gpus):
+        reason = (
+            "no GPU has a PIX or PXB NIC, which is normal in a server that has no PCIe switch "
+            "between GPU and NIC, such as a GB200"
+        )
+    else:
+        return None
+    return Finding("RAIL_UNKNOWN", "UNKNOWN", reason, steps=NO_NEAR_NIC_STEPS)
+
+
 def _check_rails(
     matrix: TopoMatrix, pci: NicCheck | None
 ) -> tuple[list[Finding], list[dict]]:
@@ -125,21 +154,30 @@ def _check_rails(
     paired = {nic for nics in near.values() for nic in nics}
     unpaired = [nic for nic in matrix.nics if nic not in paired]
 
-    if len(matrix.nics) < len(matrix.gpus):
+    near_rails = [_rail(matrix, gpu, next(iter(near[gpu]), None)) for gpu in matrix.gpus]
+    fewer_nics = len(matrix.nics) < len(matrix.gpus)
+    unclear = _unclear_finding(matrix)
+    # A card that PCIe lost is a confirmed fault, whatever the matrix shows.
+    if pci and pci.lost and (unclear or (fewer_nics and not no_near)):
+        return [_missing_nic_finding(matrix, no_near, pci)], near_rails
+    if unclear:
+        return [unclear], near_rails
+    if not no_near:
+        return [], near_rails
+
+    if fewer_nics:
         findings = [
             Finding(
                 code="RAIL_NOT_PIX",
                 severity="FAIL",
                 message=(
                     f"{nic} is not PIX or PXB to any GPU, expected one of {', '.join(no_near)}"
-                    if no_near
-                    else f"{nic} is not PIX or PXB to any GPU"
                 ),
             )
             for nic in unpaired
         ]
         findings.append(_missing_nic_finding(matrix, no_near, pci))
-        return findings, [_rail(matrix, gpu, next(iter(near[gpu]), None)) for gpu in matrix.gpus]
+        return findings, near_rails
 
     findings = []
     rail_map = []
@@ -205,7 +243,8 @@ def classify_topology(matrix: TopoMatrix, pci: NicCheck | None = None) -> Topolo
 
     rail_findings, rail_map = _check_rails(matrix, pci)
     findings.extend(rail_findings)
-    rail_aligned = not rail_findings
+    unclear = any(finding.severity == "UNKNOWN" for finding in rail_findings)
+    rail_aligned = None if unclear else not rail_findings
 
     if not gpus:
         nvlink_ok = False
@@ -213,10 +252,7 @@ def classify_topology(matrix: TopoMatrix, pci: NicCheck | None = None) -> Topolo
             Finding(code="NO_GPUS", severity="FAIL", message="topology matrix contains no GPUs")
         )
 
-    if any(finding.severity == "FAIL" for finding in findings):
-        status = "FAIL"
-    else:
-        status = "WARN" if findings else "PASS"
+    status = node_verdict(str(finding.severity) for finding in findings).value
     if status == "PASS":
         findings.append(
             Finding(

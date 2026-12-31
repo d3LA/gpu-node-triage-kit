@@ -18,7 +18,7 @@ src/gpu_triage/
   nvlink_report.py         NVLink text and --json
   completeness.py          what a verdict needs, and UNKNOWN when it is not there
   thermal_ecc.py           HEALTHY | WARN | UNKNOWN | DRAIN_THERMAL | DRAIN_RMA
-  topology.py              NV# mesh + a PIX or PXB NIC for every GPU
+  topology.py              NV# mesh + a PIX or PXB NIC for every GPU, or UNKNOWN
   engine.py                node verdict + Slurm drain command
   report.py                bridge-call text and --json
   throttle_parser.py       1-minute nvidia-smi CSV telemetry parser
@@ -60,7 +60,7 @@ gpu-triage triage \
 
 `--json` prints the same report for automation. Exit code `0` is PASS, `1` is FAIL (drain), `2` is a parse or usage error and `3` is UNKNOWN. WARN stays in service and exits `0`.
 
-UNKNOWN means that a value the verdict needs is missing or unreadable, or that the GPU counts do not match. It asks for another reading. A confirmed fault still gives FAIL.
+UNKNOWN means one of three things: a value the verdict needs is missing or unreadable, the GPU counts do not match or the topology does not show which NIC belongs to a GPU. It asks for another reading or, for the topology, a comparison with a healthy copy. A confirmed fault still gives FAIL.
 
 Healthy baseline:
 

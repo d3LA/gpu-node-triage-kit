@@ -200,7 +200,7 @@ def test_missing_nic_does_not_hide_a_broken_nvlink(renumbered: str) -> None:
 def test_no_nics_at_all_is_not_a_pass(healthy_topo: str) -> None:
     matrix = _without(parse_topo(healthy_topo), *[f"NIC{i}" for i in range(8)])
     result = classify_topology(matrix)
-    assert result.status == "WARN"
+    assert result.status == "UNKNOWN"
     assert "0 NICs" in result.findings[0].message
 
 
