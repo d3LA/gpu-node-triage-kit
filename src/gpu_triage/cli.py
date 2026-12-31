@@ -10,7 +10,7 @@ from pathlib import Path
 from gpu_triage import __version__
 from gpu_triage.engine import build_report
 from gpu_triage.errors import ParseError
-from gpu_triage.models import EXIT_CODES
+from gpu_triage.models import EXIT_CODES, THROTTLE_EXIT_CODES
 from gpu_triage.nvlink import build_nvlink_report
 from gpu_triage.nvlink_parser import parse_nvlink
 from gpu_triage.nvlink_report import render_nvlink_human, render_nvlink_json
@@ -149,9 +149,7 @@ def _run_throttle(args: argparse.Namespace) -> int:
 
     output = render_throttle_json(report) if args.json else render_throttle_human(report)
     sys.stdout.write(output)
-    if report.verdict == "INCIDENT":
-        return 1
-    return 0
+    return THROTTLE_EXIT_CODES[report.verdict]
 
 
 def _run_nvlink(args: argparse.Namespace) -> int:

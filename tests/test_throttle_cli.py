@@ -89,7 +89,8 @@ def test_cli_throttle_healthy_csv_exits_0(tmp_path: Path, capsys) -> None:
         "timestamp,minute,temperature_gpu_c,temperature_mem_c,power_draw_w,"
         "power_limit_w,clocks_sm_mhz,clocks_throttle_reasons_active\n"
         "2026-12-27 10:00:00,0,61,69,670.0,700.0,1980,0x0000000000000000\n"
-        "2026-12-27 10:01:00,1,62,70,668.0,700.0,1980,0x0000000000000000\n",
+        "2026-12-27 10:01:00,1,62,70,668.0,700.0,1980,0x0000000000000000\n"
+        "2026-12-27 10:02:00,2,62,70,669.0,700.0,1980,0x0000000000000000\n",
         encoding="utf-8",
     )
     rc = main(["throttle", str(healthy)])
