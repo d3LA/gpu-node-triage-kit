@@ -105,6 +105,8 @@ def _missing_nic_finding(matrix: TopoMatrix, no_near: list[str], pci: NicCheck |
     message = f"{len(matrix.nics)} NICs listed for {len(matrix.gpus)} GPUs"
     if no_near:
         message += f"; no PIX or PXB NIC for {', '.join(no_near)}"
+    else:
+        message += "; every GPU has a PIX or PXB NIC"
     gpu_index = _gpu_index(no_near[0]) if len(no_near) == 1 else None
 
     if pci is None:
@@ -153,25 +155,25 @@ def _unclear_finding(matrix: TopoMatrix) -> Finding | None:
 
 def _check_rails(
     matrix: TopoMatrix, pci: NicCheck | None
-) -> tuple[list[Finding], list[dict]]:
-    """Every GPU needs a near NIC. NIC numbers follow the order the system found the cards in."""
+) -> tuple[list[Finding], list[dict], bool | None]:
+    """Every GPU needs a near NIC. NIC numbers follow the order the system found the cards in.
+
+    The last value says if every GPU has one, or None when the reading does not show it."""
     near = {gpu: _nics_at(matrix, gpu, NEAR_LINKS) for gpu in matrix.gpus}
     no_near = [gpu for gpu in matrix.gpus if not near[gpu]]
     paired = {nic for nics in near.values() for nic in nics}
     unpaired = [nic for nic in matrix.nics if nic not in paired]
 
     near_rails = [_rail(matrix, gpu, next(iter(near[gpu]), None)) for gpu in matrix.gpus]
-    fewer_nics = len(matrix.nics) < len(matrix.gpus)
+    # The maintainer's rule: a card that PCIe lost is a fault, whatever the matrix shows.
+    lost = [_missing_nic_finding(matrix, no_near, pci)] if pci and pci.lost else []
     unclear = _unclear_finding(matrix)
-    # A card that PCIe lost is a confirmed fault, whatever the matrix shows.
-    if pci and pci.lost and (unclear or (fewer_nics and not no_near)):
-        return [_missing_nic_finding(matrix, no_near, pci)], near_rails
     if unclear:
-        return [unclear], near_rails
+        return lost or [unclear], near_rails, None
     if not no_near:
-        return [], near_rails
+        return lost, near_rails, True
 
-    if fewer_nics:
+    if len(matrix.nics) < len(matrix.gpus):
         findings = [
             Finding(
                 code="RAIL_NOT_PIX",
@@ -182,8 +184,8 @@ def _check_rails(
             )
             for nic in unpaired
         ]
-        findings.append(_missing_nic_finding(matrix, no_near, pci))
-        return findings, near_rails
+        findings.extend(lost or [_missing_nic_finding(matrix, no_near, pci)])
+        return findings, near_rails, False
 
     findings = []
     rail_map = []
@@ -198,7 +200,7 @@ def _check_rails(
         rail = _rail(matrix, gpu, nic or next(iter(far), None))
         rail_map.append(rail)
         findings.extend(_far_rail_findings(rail, nic))
-    return findings, rail_map
+    return findings + lost, rail_map, False
 
 
 def _far_rail_findings(rail: dict, nic: str | None) -> list[Finding]:
@@ -261,10 +263,8 @@ def _check_nvlink(matrix: TopoMatrix) -> tuple[list[Finding], bool | None]:
 def classify_topology(matrix: TopoMatrix, pci: NicCheck | None = None) -> TopologyTriage:
     gpus = matrix.gpus
     findings, nvlink_ok = _check_nvlink(matrix)
-    rail_findings, rail_map = _check_rails(matrix, pci)
+    rail_findings, rail_map, rail_aligned = _check_rails(matrix, pci)
     findings.extend(rail_findings)
-    unclear = any(finding.severity == "UNKNOWN" for finding in rail_findings)
-    rail_aligned = None if unclear else not rail_findings
 
     if not gpus:
         nvlink_ok = False

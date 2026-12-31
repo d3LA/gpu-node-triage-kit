@@ -20,18 +20,29 @@ NIC_CLASSES = {"infiniband controller", "ethernet controller"}
 # https://docs.kernel.org/PCI/pci-error-recovery.html
 # inferred: lspci prints that as revision ff.
 NOT_ANSWERING = "(rev ff)"
+# documented: a virtual function is a share of a card. Turning it off takes no card away.
+# https://docs.kernel.org/PCI/pci-iov-howto.html
+SHARE_OF_A_CARD = "virtual function"
 
 
 def parse_lspci(text: str) -> dict[str, PciNic]:
     """Return the network cards in an `lspci -D` dump, keyed by PCIe address."""
     nics: dict[str, PciNic] = {}
+    shares = 0
     for line in text.splitlines():
         match = LINE_RE.match(line.strip())
         if not match or match[3].strip().lower() not in NIC_CLASSES:
             continue
+        if SHARE_OF_A_CARD in match[4].lower():
+            shares += 1
+            continue
         address = f"{match[1] or '0000'}:{match[2]}".lower()
         name = match[4].replace(NOT_ANSWERING, "").strip()
         nics[address] = PciNic(address, name, answers=NOT_ANSWERING not in match[4])
+    if shares and not nics:
+        raise ParseError(
+            "the lspci dump lists only virtual functions, so run `lspci -D` on the server itself"
+        )
     if not nics:
         raise ParseError("no network cards found in the lspci dump, expected `lspci -D` output")
     return nics

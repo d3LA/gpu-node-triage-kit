@@ -192,6 +192,10 @@ does lspci still see every card?
         '-- no ---------------> DRAIN  NIC_OFF_PCIE   card, riser, slot or PCIe switch
 ```
 
+**A spare card counts too.** Some servers have more network cards than the GPUs need, for example for storage. If `--pci` shows that any network card is gone, the result is `FAIL` with `NIC_OFF_PCIE`, even when every GPU still has a near NIC. The report names the card. Without `--pci` the kit cannot see it.
+
+A virtual function is a share of a card and not a card ([Linux kernel](https://docs.kernel.org/PCI/pci-iov-howto.html), `documented`). `lspci` lists each one, and the kit skips them, so turning them off does not look like a lost card.
+
 Once drained, work from the least to the most impact, one part at a time, and run `lspci` after each step: confirm the slot, reseat the card, reseat the riser or internal cable, swap in a known good card, then suspect the slot or the PCIe switch.
 
 **Which card is it?** The kit does not trust NIC numbers here. They follow the order the system found the cards in, so when NIC 3 disappears NIC 4 can become the new NIC 3 (`inferred`). It uses two things instead:
