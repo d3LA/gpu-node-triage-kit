@@ -25,7 +25,7 @@ The other six GPUs sit near 60 C, ~660–670 W, ECC counters at zero. Topology o
 | `HEALTHY` | Thermals, clocks-event reasons, and HBM ECC inside limits | Keep |
 | `WARN` | Correctable ECC, SW Power Cap, GPU temp at/above max operating but below slowdown, no T.Limit margin left or elevated HBM temp | Watch, do not drain |
 | `WARN` with `recheck` | HW Power Brake Slowdown, or HW Slowdown with no flag that names the cause | Watch and take another reading now. One snapshot is weak evidence, so the next reading backs the drain decision |
-| `UNKNOWN` | A value the verdict needs is missing or unreadable | Take another reading. It outranks `WARN`, and a drain still outranks it |
+| `UNKNOWN` | A value the verdict needs is missing or unreadable, or the topology does not show which NIC belongs to a GPU | Take another reading, or compare the topology with a healthy copy. It outranks `WARN`, and a drain still outranks it |
 | `DRAIN_THERMAL` | SW/HW thermal slowdown, GPU temp at/above slowdown, T.Limit margin at/below the slowdown margin or HBM at/above memory max operating temp | Drain |
 | `DRAIN_RMA` | Uncorrectable DRAM ECC, remapped-row uncorrectable count, or remapping failure | Drain and RMA the GPU |
 
@@ -122,7 +122,16 @@ On this HGX layout each GPU has a local ConnectX HCA on the same PCIe switch:
 - `PHB` — traverses the PCIe host bridge (typically the CPU root complex).
 - `SYS` — crosses the SMP interconnect between NUMA nodes (UPI). A rail on `SYS` means the NIC sits on the other CPU: NCCL/IB traffic hairpins across sockets, GPUDirect RDMA often falls off the fast path, and all-reduce tails spike even though `nvidia-smi` still shows the GPU as present.
 
-**The rule:** a GPU passes when at least one NIC is `PIX` or `PXB` to it, whatever the NIC's number. A GPU whose closest NIC is `PHB`, `NODE` or `SYS` is a triage FAIL. `NODE` or `SYS` to all the other NICs is expected.
+**The rule:** a GPU passes when at least one NIC is `PIX` or `PXB` to it, whatever the NIC's number. `NODE` or `SYS` to all the other NICs is expected. The rule only fits servers that connect GPUs and NICs through PCIe switches, and the reading itself shows if that is so:
+
+| What the reading shows | Result |
+| --- | --- |
+| Every GPU has a `PIX` or `PXB` NIC | `PASS` |
+| Some GPUs have one and another GPU has none | `FAIL`. With fewer NICs than GPUs, see [When a NIC disappears](#when-a-nic-disappears) |
+| No GPU has one, or no NICs are listed | `UNKNOWN` with `RAIL_UNKNOWN` |
+| `nvidia-smi` cut the list off: "only displaying 56 in the matrix" | `UNKNOWN` with `RAIL_UNKNOWN` |
+
+No near NIC for any GPU is normal in a GB200. Its GPUs reach the CPU over NVLink C2C and its NICs over PCIe, so this one reads `SYS` for every GPU and NIC pair ([DRANET example](https://github.com/kubernetes-sigs/dranet/blob/813b22602abf4131916ceb900096b2317d7c27a9/examples/oci_oke_examples/BM.GPU.GB200-v3.4/README.md), `documented`). Another reading would look the same, so the report asks for a comparison with a healthy copy from the same server model. A card that `lspci` no longer sees is still a FAIL.
 
 The number does not count because it follows the order the system found the cards in, and storage cards get numbers too (`inferred`). On the DGX H100 in [NVIDIA's guide](https://docs.nvidia.com/dgx-basepod/deployment-guide-dgx-basepod/latest/nvlink.html), GPU 3 is `PXB` to NIC 5 and `NODE` to NIC 3 (`documented`). The limit is the one NCCL uses for GPUDirect RDMA by default: `netGdrLevel = PATH_PXB` in [paths.cc](https://github.com/NVIDIA/nccl/blob/master/src/graph/paths.cc) (`documented`).
 
@@ -158,7 +167,7 @@ For `SYS`, NIC 3 would have to be plugged into CPU 1, and then every link NIC 3 
 `nvidia-smi topo -m` lists 7 NICs instead of 8. Drain means no new jobs start on the compute node, running jobs finish and a tech gets it for hands-on work ([Slurm `DRAIN`](https://slurm.schedmd.com/scontrol.html)). So the rule is: watch while the logs and data are being checked, and drain once they point to physical work.
 
 ```
-fewer NICs than GPUs in topo -m
+fewer NICs than GPUs in topo -m, and a GPU without a near one
         |
         v
 does lspci still see every card?

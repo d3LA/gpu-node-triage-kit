@@ -17,6 +17,9 @@ DEVICE_RE = re.compile(r"(?:GPU|NIC)\d+|MLX.*", re.IGNORECASE)
 # nvidia-smi underlines the header with control codes, and they stay in a saved file.
 CONTROL_CODE_RE = re.compile(r"\x1b\[[0-9;]*m")
 
+# "76 NICs found in the topology, only displaying 56 in the matrix."
+CUT_OFF_RE = re.compile(r"(\d+) NICs? found in the topology, only displaying", re.IGNORECASE)
+
 
 def _split_row(line: str) -> list[str]:
     return line.split()
@@ -98,6 +101,8 @@ def parse_topo(text: str) -> TopoMatrix:
     for match in NIC_LEGEND_RE.finditer(legend_blob):
         nic_legend[match.group(1)] = match.group(2).strip()
 
+    cut_off = CUT_OFF_RE.search(legend_blob)
+
     return TopoMatrix(
         devices=devices,
         gpus=gpus,
@@ -106,4 +111,5 @@ def parse_topo(text: str) -> TopoMatrix:
         cpu_affinity=cpu_affinity,
         numa_affinity=numa_affinity,
         nic_legend=nic_legend,
+        nics_found=int(cut_off.group(1)) if cut_off else None,
     )

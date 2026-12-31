@@ -51,6 +51,11 @@ def report_to_dict(report: TriageReport) -> dict[str, Any]:
     }
 
 
+def _only_topology_is_unknown(report: TriageReport) -> bool:
+    """Then another reading would look the same."""
+    return not report.findings and all(gpu.status != GpuStatus.UNKNOWN for gpu in report.gpus)
+
+
 def render_json(report: TriageReport) -> str:
     return json.dumps(report_to_dict(report), indent=2, sort_keys=False) + "\n"
 
@@ -96,10 +101,11 @@ def render_human(report: TriageReport) -> str:
             for item in gpu.escalation_guidance:
                 lines.append(f"      * {item}")
     lines.append("")
+    rail_aligned = report.topology.rail_aligned
     lines.append(
         f"TOPOLOGY  {report.topology.status}  "
         f"nvlink_ok={str(report.topology.nvlink_ok).lower()}  "
-        f"rail_aligned={str(report.topology.rail_aligned).lower()}"
+        f"rail_aligned={'unknown' if rail_aligned is None else str(rail_aligned).lower()}"
     )
     for finding in report.topology.findings:
         lines.append(f"  - [{finding.code}] {finding.message}")
@@ -114,6 +120,11 @@ def render_human(report: TriageReport) -> str:
     if report.drain_command:
         lines.append("ACTION  drain this node before the next job lands")
         lines.append(report.drain_command)
+    elif report.verdict == NodeVerdict.UNKNOWN and _only_topology_is_unknown(report):
+        lines.append(
+            "ACTION  compare the topology with a healthy copy from the same server model. "
+            "This reading does not show if the node is healthy"
+        )
     elif report.verdict == NodeVerdict.UNKNOWN:
         lines.append(
             "ACTION  take another reading. This one does not show if the node is healthy"
